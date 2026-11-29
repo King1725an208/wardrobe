@@ -9,7 +9,7 @@ import { getDayInfo, getWeather, type DayInfo, type Weather } from '../weather'
 import WeatherCard from '../components/WeatherCard'
 import TodayPick from '../components/TodayPick'
 import MemberBar from '../components/MemberBar'
-import { currentMemberId, membersOf, useMemberItems, useMemberOutfits } from '../members'
+import { currentMemberId, membersOf, useMemberOutfits } from '../members'
 import type { RecCtx } from '../recommend'
 
 const today = () => localDate()
@@ -52,7 +52,7 @@ function OutfitCard({
   editor?: ReactNode
 }) {
   const url = useBlobUrl(rec.photo)
-  const items = useMemberItems()
+  const items = useStore((s) => s.items)
   const [open, setOpen] = useState(false)
   const worn = BREAKDOWN_ORDER.map((cat) => ({
     cat,

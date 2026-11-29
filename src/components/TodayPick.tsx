@@ -231,7 +231,16 @@ export default function TodayPick({
   mode?: 'today' | 'edit'
   onClose?: () => void
 }) {
-  const items = useMemberItems()
+  const memberItems = useMemberItems()
+  const allItems = useStore((s) => s.items)
+  const items = useMemo(() => {
+    const memberItemIds = new Set(memberItems.map((item) => item.id))
+    const existingItemIds = new Set(existing?.itemIds ?? [])
+    return [
+      ...memberItems,
+      ...allItems.filter((item) => existingItemIds.has(item.id) && !memberItemIds.has(item.id)),
+    ]
+  }, [memberItems, allItems, existing?.itemIds])
   const [seed, setSeed] = useState(0)
   const [avoid, setAvoid] = useState<Set<string>>(new Set())
   const [sel, setSel] = useState<string[] | null>(null) // null = 跟着推荐/今天的记录
