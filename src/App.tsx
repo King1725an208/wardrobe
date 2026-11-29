@@ -5,6 +5,7 @@ import AddItem from './pages/AddItem'
 import Today from './pages/Today'
 import SettingsPage from './pages/Settings'
 import ItemDetail from './pages/ItemDetail'
+import { currentMemberId } from './members'
 
 export type Page = 'wardrobe' | 'today' | 'add' | 'settings'
 
@@ -22,6 +23,7 @@ export default function App() {
   }, [settings.theme])
 
   if (!loaded) return <div className="center">加载中…</div>
+  const memberId = currentMemberId(settings)
 
   return (
     <div className="app">
@@ -29,9 +31,9 @@ export default function App() {
         {detailId ? (
           <ItemDetail id={detailId} onBack={() => setDetailId(null)} />
         ) : page === 'wardrobe' ? (
-          <Wardrobe onOpen={setDetailId} />
+          <Wardrobe key={memberId} onOpen={setDetailId} />
         ) : page === 'today' ? (
-          <Today />
+          <Today key={memberId} />
         ) : page === 'add' ? (
           <AddItem onDone={() => setPage('wardrobe')} />
         ) : (

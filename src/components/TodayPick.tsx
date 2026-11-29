@@ -4,6 +4,7 @@ import { useBlobUrl } from '../useBlobUrl'
 import { wearLevel } from '../frequency'
 import { normalizePhotoFile } from '../photoFile'
 import { CATEGORIES, SUBTYPES, subtypeLabel, WEAR_LEVELS } from '../types'
+import { useMemberItems } from '../members'
 import type { Category, OutfitRecord, WardrobeItem } from '../types'
 import { compose, missingHint, rank, reasonsFor, recIds, SLOT_ORDER, type Rec, type RecCtx, type Slot } from '../recommend'
 
@@ -230,7 +231,7 @@ export default function TodayPick({
   mode?: 'today' | 'edit'
   onClose?: () => void
 }) {
-  const { items } = useStore()
+  const items = useMemberItems()
   const [seed, setSeed] = useState(0)
   const [avoid, setAvoid] = useState<Set<string>>(new Set())
   const [sel, setSel] = useState<string[] | null>(null) // null = 跟着推荐/今天的记录

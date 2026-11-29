@@ -1,4 +1,4 @@
-import type { OutfitRecord, Settings, WardrobeItem } from './types'
+import type { Member, OutfitRecord, Settings, WardrobeItem } from './types'
 import { DEFAULT_AI_PROXY } from './ai'
 import { itemToJson, jsonToItem, jsonToOutfit, outfitToJson } from './backup'
 
@@ -136,6 +136,7 @@ export async function cloudBackup(
   const entries: Entry[] = [
     ...items.map((it) => ({ key: it.id, toJson: () => itemToJson(it) })),
     ...outfits.map((o) => ({ key: OUTFIT_PREFIX + o.id, toJson: () => outfitToJson(o) })),
+    ...(s.members?.length ? [{ key: 'meta_members', toJson: async () => ({ members: s.members }) }] : []),
   ]
 
   let done = 0
@@ -191,6 +192,7 @@ export async function cloudRestore(
   onItem: (item: WardrobeItem) => Promise<void>,
   onOutfit: (outfit: OutfitRecord) => Promise<void>,
   onProgress: Progress,
+  onMembers?: (members: Member[]) => Promise<void>,
 ): Promise<{ total: number; items: number; outfits: number; failed: number; error: string }> {
   const base = `${cloudBase(s)}/${code}`
   const remote = (await call(s, base)) as { items: { id: string; hash: string }[] }
@@ -204,7 +206,22 @@ export async function cloudRestore(
   await pool(remote.items, 2, async (r) => {
     try {
       const raw = await call(s, `${base}/items/${r.id}__${r.hash}`)
-      if (r.id.startsWith(OUTFIT_PREFIX)) {
+      if (r.id.startsWith('meta_')) {
+        const members = (raw as { members?: unknown } | null)?.members
+        if (
+          !Array.isArray(members) ||
+          members.some((member) =>
+            !member ||
+            typeof member.id !== 'string' ||
+            !member.id ||
+            typeof member.name !== 'string' ||
+            !member.name.trim(),
+          )
+        ) {
+          throw new Error('成员备份数据不完整或已损坏')
+        }
+        if (onMembers) await onMembers(members as Member[])
+      } else if (r.id.startsWith(OUTFIT_PREFIX)) {
         await onOutfit(await jsonToOutfit(raw))
         outfits++
       } else {

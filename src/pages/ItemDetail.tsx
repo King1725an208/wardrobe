@@ -8,9 +8,12 @@ import { useBlobUrl } from '../useBlobUrl'
 import ItemForm from '../components/ItemForm'
 import { draftFromItem, draftToFields, type Draft } from '../draft'
 import { normalizePhotoFile } from '../photoFile'
+import { avatarOf, memberColor, membersOf, ownerOf, useMemberOutfits } from '../members'
 
 function EditItem({ item, onDone }: { item: WardrobeItem; onDone: () => void }) {
-  const { outfits, settings, update, remove } = useStore()
+  const { settings, update, remove } = useStore()
+  const outfits = useMemberOutfits()
+  const members = membersOf(settings)
   const camRef = useRef<HTMLInputElement>(null)
   const galRef = useRef<HTMLInputElement>(null)
   const [draft, setDraft] = useState<Draft>(() => draftFromItem(item))
@@ -145,6 +148,11 @@ function EditItem({ item, onDone }: { item: WardrobeItem; onDone: () => void }) 
     onDone()
   }
 
+  const changeOwner = async (ownerId: string) => {
+    const latest = useStore.getState().items.find((x) => x.id === item.id)
+    if (latest) await update({ ...latest, ownerId })
+  }
+
   return (
     <div className="page">
       <button className="back" onClick={onDone}>← 返回</button>
@@ -170,6 +178,25 @@ function EditItem({ item, onDone }: { item: WardrobeItem; onDone: () => void }) 
         <button className="photo-btn" onClick={() => camRef.current?.click()}>📷 重拍</button>
         <button className="photo-btn" onClick={() => galRef.current?.click()}>🖼️ 换一张</button>
       </div>
+      {members.length > 1 && (
+        <>
+          <label>属于</label>
+          <div className="chips">
+            {members.map((member, index) => (
+              <button
+                key={member.id}
+                className={ownerOf(item) === member.id ? 'on' : ''}
+                onClick={() => void changeOwner(member.id)}
+              >
+                <span className="member-chip-avatar" style={{ backgroundColor: memberColor(index) }}>
+                  {avatarOf(member)}
+                </span>
+                {member.name}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
       <ItemForm value={draft} onChange={setDraft} />
 
       <label>常穿度（当前：{lvLabel(effective)}{manualLv ? ' · 手动' : ' · 自动'}）</label>

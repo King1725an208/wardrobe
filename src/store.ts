@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import * as db from './db'
 import { enqueueAiTask, enqueueBgTask, holdBgTask, onAiTaskSettled, onBgTaskSettled, releaseBgTask, resumeBgTasks } from './bgtasks'
 import { normalizeCutout } from './image'
+import { currentMemberId } from './members'
 import { createPool } from './pool'
 import { KEY_MASK } from './types'
 import type { AddEntry, NewItem, OutfitRecord, Settings, WardrobeItem } from './types'
@@ -85,7 +86,7 @@ export const useStore = create<State>((set, get) => ({
     if (items.some((i) => i.originalPhoto) && !settings.cutoutNorm) void normalizeExistingCutouts()
   },
   add: async (item) => {
-    const full = await db.addItem(item)
+    const full = await db.addItem({ ...item, ownerId: item.ownerId ?? currentMemberId(get().settings) })
     set({ items: [full, ...get().items] })
     return full
   },

@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { useStore } from '../store'
 import { importDemoData } from '../demo'
-import { KEY_MASK, THEMES } from '../types'
+import { DEFAULT_MEMBER_ID, KEY_MASK, THEMES } from '../types'
 import { DEFAULT_AI_PROXY } from '../ai'
 import { exportItemsJson, parseItemsJson } from '../backup'
 import { bulkPutItems, saveOutfit } from '../db'
 import { cloudBackup, cloudRestore, getBackupCode, setBackupCode } from '../cloud'
 import { ensurePersisted, markBackup, useBackupStatus } from '../autobackup'
 import { localDate } from '../date'
+import { avatarOf, currentMemberId, memberColor, membersOf, ownerOf } from '../members'
 
 // File System Access API（Chromium 桌面/新版 Edge 支持）：系统「另存为」对话框，可自选保存位置
 interface SaveFileHandle {
@@ -46,6 +47,7 @@ export default function SettingsPage() {
   const [cloudBusy, setCloudBusy] = useState(false)
   const backup = useBackupStatus()
   const [persisted, setPersisted] = useState<boolean | undefined>()
+  const members = membersOf(settings)
   useEffect(() => {
     void ensurePersisted(false).then(setPersisted)
   }, [])
@@ -88,6 +90,11 @@ export default function SettingsPage() {
         },
         saveOutfit,
         (d, t, label) => setCloudMsg(`${label} ${d}/${t}`),
+        async (remoteMembers) => {
+          const merged = new Map(membersOf(settings).map((member) => [member.id, member]))
+          remoteMembers.forEach((member) => merged.set(member.id, member))
+          await saveSettings({ members: [...merged.values()] })
+        },
       )
       await load()
       const got = `衣服 ${r.items} 件（新增 ${added} · 覆盖更新 ${r.items - added}）、穿搭 ${r.outfits} 条`
@@ -189,6 +196,28 @@ export default function SettingsPage() {
   }
 
   const total = items.reduce((s, i) => s + (i.price ?? 0), 0)
+  const addMember = () => {
+    const name = window.prompt('成员名字')?.trim()
+    if (!name) return
+    void saveSettings({ members: [...members, { id: crypto.randomUUID().slice(0, 8), name }] })
+  }
+  const renameMember = (id: string, oldName: string) => {
+    const name = window.prompt('成员名字', oldName)?.trim()
+    if (!name) return
+    void saveSettings({ members: members.map((member) => member.id === id ? { ...member, name } : member) })
+  }
+  const deleteMember = (id: string, name: string) => {
+    if (items.some((item) => ownerOf(item) === id) || outfits.some((outfit) => ownerOf(outfit) === id)) {
+      window.alert('先把 TA 的衣服移到别人那里再删除')
+      return
+    }
+    if (!window.confirm(`确定删除成员「${name}」吗？`)) return
+    const next = members.filter((member) => member.id !== id)
+    void saveSettings({
+      members: next,
+      ...(currentMemberId(settings) === id ? { currentMember: DEFAULT_MEMBER_ID } : {}),
+    })
+  }
 
   return (
     <div className="page">
@@ -213,6 +242,24 @@ export default function SettingsPage() {
         ))}
       </div>
       <p className="muted">点一下立即生效</p>
+
+      <h2>家庭成员</h2>
+      <div className="member-settings-list">
+        {members.map((member, index) => (
+          <div className="member-settings-row" key={member.id} data-member-id={member.id}>
+            <span className="member-avatar small" style={{ backgroundColor: memberColor(index) }}>
+              {avatarOf(member)}
+            </span>
+            <b>{member.name}</b>
+            <span className="muted">{items.filter((item) => ownerOf(item) === member.id).length} 件</span>
+            <button className="muted member-text-button" onClick={() => renameMember(member.id, member.name)}>改名</button>
+            {member.id !== DEFAULT_MEMBER_ID && (
+              <button className="muted member-text-button" onClick={() => deleteMember(member.id, member.name)}>删除</button>
+            )}
+          </div>
+        ))}
+        <button className="muted member-text-button member-add-inline" onClick={addMember}>＋ 加成员</button>
+      </div>
 
       <h2>AI 识别（豆包视觉）</h2>
       <label>口令 / API Key</label>

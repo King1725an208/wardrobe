@@ -77,7 +77,7 @@ export function startAutoBackup(): void {
       if (localStorage.getItem(DIRTY_KEY)) schedule()
       return
     }
-    if (s.items !== prev.items || s.outfits !== prev.outfits) schedule()
+    if (s.items !== prev.items || s.outfits !== prev.outfits || s.settings.members !== prev.settings.members) schedule()
   })
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden' && timer) {
