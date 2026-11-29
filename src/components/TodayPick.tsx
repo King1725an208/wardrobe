@@ -396,7 +396,7 @@ export default function TodayPick({
   const subIds = new Set(subs.flatMap((x) => x.list.map((i) => i.id)))
   const options = open
     ? openSub
-      ? open.list.filter((i) => i.subtype === openSub)
+      ? open.list.filter((i) => i.subtype === openSub && memberIds.has(i.id))
       : subs.length
         ? open.list.filter((i) => !subIds.has(i.id))
         : open.list
@@ -440,7 +440,7 @@ export default function TodayPick({
               {(options.length > 0 || subs.length === 0) && (
                 <div className="pick-options">
                   {openSub && <button className="sub-back" onClick={() => setOpenSub(undefined)}>‹ {label(r.cat)}</button>}
-                  {(openSub ? options : open!.list).map((it) => (
+                  {options.map((it) => (
                     <PickOption
                       key={it.id}
                       item={it}
