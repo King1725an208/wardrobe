@@ -107,8 +107,9 @@ export async function identifyClothing(photo: Blob, s: Settings): Promise<AiGues
   try {
     return await identifyWith(image, model, s)
   } catch (e) {
-    // 默认走便宜的 lite；它返回非法/解析失败时降级到 pro 重试一次，疑难图不丢准
-    if (model !== DEFAULT_MODEL) throw e
+    // 默认走便宜的 lite；它返回非法/解析失败时降级到 pro 重试一次，疑难图不丢准；
+    // 用户手动指定过模型则不自动降级
+    if (s.doubaoModel) throw e
     return identifyWith(image, FALLBACK_MODEL, s)
   }
 }
@@ -188,6 +189,8 @@ async function identifyWith(image: string, model: string, s: Settings): Promise<
     }
     if (raw.brand) guess.brand = String(raw.brand)
     if (raw.material) guess.material = String(raw.material)
+    // 一个有效字段都没有等于没识别出来：抛错让默认 lite 降级到 pro 重试
+    if (!Object.keys(guess).length) throw new Error('AI 返回的字段都不可用')
     return guess
   }
 }
