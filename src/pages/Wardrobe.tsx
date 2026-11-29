@@ -323,7 +323,7 @@ export default function Wardrobe({ onOpen }: { onOpen: (id: string) => void }) {
                     ✨ 一键识图（{aiTodo.length} 件）
                   </button>
                 )}
-                {aiRedo.length > 0 && (
+                {!!settings.doubaoApiKey && aiRedo.length > 0 && (
                   <button onClick={() => { setToolsOpen(false); void batchReidentify() }}>
                     🔄 重新识图（{aiRedo.length} 件）
                   </button>
