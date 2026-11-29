@@ -43,7 +43,10 @@ export async function addItem(item: NewItem): Promise<WardrobeItem> {
 }
 
 export async function updateItem(item: WardrobeItem): Promise<void> {
-  await (await db()).put('items', item)
+  const d = await db()
+  // 已删的不回写：清空衣柜后在飞的批量补抠任务完成时也不能把衣服写回来
+  if (!(await d.get('items', item.id))) return
+  await d.put('items', item)
 }
 
 export async function deleteItem(id: string): Promise<void> {
