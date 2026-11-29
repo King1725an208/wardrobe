@@ -337,7 +337,7 @@ export default function Wardrobe({ onOpen }: { onOpen: (id: string) => void }) {
           </div>
         </div>
       )}
-  {(aiTodo.length > 0 || memberAiPending.length > 0 || (!!settings.doubaoApiKey && filtered.length > 0)) && (
+      {(aiTodo.length > 0 || memberAiPending.length > 0 || (!!settings.doubaoApiKey && filtered.length > 0)) && (
         <div className="bg-banner">
           <div className="ai-btns">
             {aiTodo.length > 0 && (

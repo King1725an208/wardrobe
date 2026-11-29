@@ -32,9 +32,9 @@ export default function MemberBar({
             {avatarOf(active)}
           </span>
           <h1>{title} <span className="muted">{detail}</span></h1>
+          <button type="button" className="member-switch muted" onClick={() => setOpen(true)}>切换 ›</button>
         </div>
         <div className="member-bar-right">
-          <button type="button" className="member-switch muted" onClick={() => setOpen(true)}>切换 ›</button>
           {actions}
         </div>
       </div>

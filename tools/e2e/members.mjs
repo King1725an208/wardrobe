@@ -253,11 +253,49 @@ try {
   })
   const memberB = (await readSettings()).members.find((member) => member.name === '测试B')
   ok(!!memberB && !!(await page.$(`.member-sheet [data-member-id="${memberB.id}"]`)), '切换面板可添加合成成员 测试B')
+  promptAnswers.push('测试长名字成员')
+  await clickText('加一个成员')
+  await page.waitForFunction(async () => {
+    const db = await new Promise((resolve) => {
+      const request = indexedDB.open('wardrobe')
+      request.onsuccess = () => resolve(request.result)
+    })
+    const row = await new Promise((resolve) => {
+      const request = db.transaction('settings').objectStore('settings').get('main')
+      request.onsuccess = () => resolve(request.result)
+    })
+    db.close()
+    return row?.value?.members?.some((member) => member.name === '测试长名字成员')
+  })
+  const longMember = (await readSettings()).members.find((member) => member.name === '测试长名字成员')
+  ok(!!longMember && (await readSettings()).members.length === 3, '可添加第三位合成成员用于窄屏标题布局验证')
+  await (await page.$(`.member-sheet [data-member-id="${longMember.id}"]`)).click()
+  await page.waitForFunction(() => document.querySelector('.member-heading h1')?.innerText.includes('测试长名字成员的衣柜'))
+  await openMemberSheet()
+  const headerLayout = await page.evaluate(() => {
+    const rect = (selector) => {
+      const { top, bottom } = document.querySelector(selector).getBoundingClientRect()
+      return { top, bottom }
+    }
+    return {
+      title: rect('.member-heading h1'),
+      switch: rect('.member-switch'),
+      actions: rect('.member-bar-right'),
+      text: document.querySelector('.member-heading h1').innerText,
+    }
+  })
+  ok(
+    headerLayout.text.includes('测试长名字成员的衣柜') &&
+      Math.abs(headerLayout.title.top - headerLayout.switch.top) <= 4 &&
+      headerLayout.actions.top > headerLayout.switch.top,
+    '390px 下长标题与切换按钮同排，操作按钮折至下一行',
+    JSON.stringify(headerLayout),
+  )
   await screenshot('members-switch.png')
-  await (await page.$(`.member-sheet [data-member-id="${memberB.id}"]`)).click()
-  await page.waitForFunction(() => document.querySelector('.member-heading h1')?.innerText.includes('测试B的衣柜'))
+  await (await page.$(`.member-sheet [data-member-id="${longMember.id}"]`)).click()
+  await page.waitForSelector('.member-sheet', { hidden: true })
   const empty = await page.$eval('.page', (node) => node.innerText)
-  ok(empty.includes('测试B的衣柜') && empty.includes('还没有衣服'), '切换成员后显示独立空衣柜')
+  ok(empty.includes('测试长名字成员的衣柜') && empty.includes('还没有衣服'), '切换到长名称成员后显示独立空衣柜')
 
   await switchMember('me', '我的衣柜')
   await clickText('移动')
@@ -442,12 +480,18 @@ try {
   })
   await page.reload({ waitUntil: 'networkidle0' })
   await openSettings()
-  await clickText('云恢复')
-  await page.waitForFunction(() => document.body.innerText.includes('云恢复完成'))
+  const restoreButton = await page.waitForSelector('xpath/.//button[contains(normalize-space(.), "云恢复")]')
+  await restoreButton.evaluate((button) => button.scrollIntoView({ block: 'center' }))
+  await restoreButton.click()
+  await page.waitForFunction(() => {
+    const button = [...document.querySelectorAll('.photo-btn')].find((node) => node.innerText.includes('云恢复'))
+    return button && !button.disabled
+  })
   const restored = await readSettings()
+  const restoreText = await page.$eval('.page', (node) => node.innerText)
+  ok(restoreText.includes('云恢复完成'), '云恢复成功', restoreText)
   ok(restored.members.some((member) => member.id === memberB.id && member.name === '测试B'), '云恢复合并找回远端成员')
   ok(restored.members.some((member) => member.id === 'local-only' && member.name === '测试本地'), '云恢复保留本地独有成员')
-  const restoreText = await page.$eval('.page', (node) => node.innerText)
   ok(restoreText.includes('衣服 9 件') && restoreText.includes('穿搭 1 条'), '云恢复数量不把成员元数据算作衣服或穿搭')
   const restoredItems = await readStore('items')
   const restoredOutfits = await readStore('outfits')

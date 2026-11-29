@@ -91,12 +91,13 @@ button { font: inherit; cursor: pointer; border: none; background: none; color: 
   background: var(--card); white-space: nowrap; font-size: 0.88rem;
 }
 .h1-btns button.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
-.member-heading { display: flex; align-items: center; gap: 9px; min-width: 0; }
-.member-heading h1 { margin: 0; }
+.member-heading { display: flex; align-items: baseline; gap: 9px; min-width: 0; }
+.member-heading h1 { margin: 0; font-size: clamp(1rem, 5vw, 1.4rem); white-space: nowrap; }
 .member-avatar { width: 30px; height: 30px; flex: 0 0 30px; display: inline-grid; place-items: center; border-radius: 50%; font-size: 0.88rem; font-weight: 600; }
+.member-heading .member-avatar { align-self: center; }
 .member-avatar.large { width: 46px; height: 46px; flex-basis: 46px; font-size: 1.1rem; }
 .member-avatar.small { width: 28px; height: 28px; flex-basis: 28px; font-size: 0.8rem; }
-.member-bar-right { display: flex; align-items: center; gap: 8px; }
+.member-bar-right { display: flex; align-items: center; gap: 8px; margin-left: auto; }
 .member-switch { padding: 4px 0; font-size: 0.8rem; white-space: nowrap; }
 .member-sheet { width: min(92vw, 420px); max-height: 82vh; overflow-y: auto; display: grid; gap: 10px; padding: 16px; border-radius: var(--radius); background: var(--bg); box-shadow: 0 10px 34px rgba(40, 60, 40, 0.25); }
 .member-option { width: 100%; min-height: 68px; display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); text-align: left; }
