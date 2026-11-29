@@ -24,14 +24,15 @@ const listeners = new Set<() => void>()
 const read = (): Status => ({ at: Number(localStorage.getItem(AT_KEY)) || 0, error: localStorage.getItem(ERR_KEY) ?? '' })
 let status = read()
 
-/** 记一次云备份结果（自动/手动都算），error 为空 = 成功 */
-export function markBackup(error = ''): void {
+/** 记一次云备份结果（自动/手动都算），error 为空 = 成功；
+ *  keepPause=true 用于清空前已起飞的自动备份：它落地时不得解除清空后的暂停 */
+export function markBackup(error = '', keepPause = false): void {
   if (error) localStorage.setItem(ERR_KEY, error)
   else {
     localStorage.setItem(AT_KEY, String(Date.now()))
     localStorage.removeItem(ERR_KEY)
     localStorage.removeItem(DIRTY_KEY)
-    localStorage.removeItem(CLEARED_KEY) // 一次成功备份说明云端已和本机对齐
+    if (!keepPause) localStorage.removeItem(CLEARED_KEY) // 一次成功备份说明云端已和本机对齐
   }
   status = read()
   listeners.forEach((l) => l())
@@ -64,7 +65,8 @@ async function run(): Promise<void> {
   running = true
   try {
     const r = await cloudBackup(items, outfits, settings, getBackupCode(), () => {}, { safeRemove: true })
-    markBackup(r.failed ? `${r.failed} 件没传上去（${r.error}）` : '')
+    // 备份飞行中可能发生了「清空本机」：此时即使成功也不能解除暂停
+    markBackup(r.failed ? `${r.failed} 件没传上去（${r.error}）` : '', localStorage.getItem(CLEARED_KEY) === '1')
   } catch (e) {
     markBackup(e instanceof Error ? e.message : '自动备份失败')
   } finally {
