@@ -1,5 +1,5 @@
 // 家庭成员衣柜隔离、迁移和云备份 E2E。先 npm run build，再运行本脚本。
-import { createServer } from 'node:http'
+import { createServer, request as httpRequest } from 'node:http'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -47,6 +47,20 @@ const ok = (condition, name, extra = '') => {
   console.log(`${condition ? '✅' : '❌'} ${name}${extra ? ` — ${extra}` : ''}`)
   if (!condition) failures++
 }
+
+const traversalStatus = await new Promise((resolve, reject) => {
+  const request = httpRequest({
+    hostname: '127.0.0.1',
+    port: server.address().port,
+    path: '/wardrobe/%2e%2e/%2e%2e/package.json',
+  }, (response) => {
+    response.resume()
+    response.on('end', () => resolve(response.statusCode))
+  })
+  request.on('error', reject)
+  request.end()
+})
+ok(traversalStatus === 404, '成员 E2E 静态服务拒绝 dist 外的路径')
 
 const browser = await puppeteer.launch({ executablePath: CHROME, headless: true, args: ['--no-sandbox'] })
 try {
@@ -240,6 +254,65 @@ try {
   ok(initial.includes('我的衣柜') && initial.includes('8 件'), '旧数据（缺少 ownerId）归属默认成员并正确计数', initial.replace(/\n/g, ' '))
   ok((await readStore('items')).every((item) => item.ownerId === undefined), 'seed 衣物均没有 ownerId')
   await screenshot('members-wardrobe.png')
+
+  await page.evaluate(async () => {
+    const db = await new Promise((resolve, reject) => {
+      const request = indexedDB.open('wardrobe')
+      request.onsuccess = () => resolve(request.result)
+      request.onerror = () => reject(request.error)
+    })
+    const tx = db.transaction(['items', 'settings'], 'readwrite')
+    tx.objectStore('items').put({
+      id: 'orphan-owner',
+      category: 'top',
+      season: '春秋',
+      colors: ['黑'],
+      styles: ['通勤'],
+      brand: '孤儿衣物',
+      createdAt: Date.now() + 1,
+      wearCount: 0,
+      ownerId: 'zzz',
+    })
+    tx.objectStore('settings').put({ key: 'main', value: { autoBackup: false, removeBg: false } })
+    await new Promise((resolve, reject) => {
+      tx.oncomplete = resolve
+      tx.onerror = () => reject(tx.error)
+    })
+    db.close()
+  })
+  await page.reload({ waitUntil: 'networkidle0' })
+  await page.waitForSelector('.member-heading h1')
+  await openMemberSheet()
+  const orphanMember = await page.$('.member-sheet [data-member-id="zzz"]')
+  const orphanMemberText = orphanMember ? await orphanMember.evaluate((button) => button.innerText) : ''
+  ok(orphanMemberText.includes('成员2') && orphanMemberText.includes('1 件'), '加载时为未知 ownerId 自动建立成员条目')
+  if (orphanMember) await orphanMember.click()
+  await page.waitForFunction(() => document.querySelector('.member-heading h1')?.innerText.includes('成员2的衣柜'))
+  ok(!!(await page.$('.card[data-item-id="orphan-owner"]')), '切换到自动建立的成员后可见孤儿衣物')
+  await page.evaluate(async () => {
+    const db = await new Promise((resolve, reject) => {
+      const request = indexedDB.open('wardrobe')
+      request.onsuccess = () => resolve(request.result)
+      request.onerror = () => reject(request.error)
+    })
+    const tx = db.transaction(['items', 'settings'], 'readwrite')
+    tx.objectStore('items').delete('orphan-owner')
+    const settingsStore = tx.objectStore('settings')
+    const request = settingsStore.get('main')
+    request.onsuccess = () => {
+      const value = { ...request.result.value }
+      delete value.members
+      delete value.currentMember
+      settingsStore.put({ key: 'main', value })
+    }
+    await new Promise((resolve, reject) => {
+      tx.oncomplete = resolve
+      tx.onerror = () => reject(tx.error)
+    })
+    db.close()
+  })
+  await page.reload({ waitUntil: 'networkidle0' })
+  await page.waitForFunction(() => document.querySelector('.member-heading h1')?.innerText.includes('我的衣柜'))
 
   await openMemberSheet()
   promptAnswers.push('测试B')

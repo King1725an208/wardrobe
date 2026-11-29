@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import * as db from './db'
 import { enqueueAiTask, enqueueBgTask, holdBgTask, onAiTaskSettled, onBgTaskSettled, releaseBgTask, resumeBgTasks } from './bgtasks'
 import { normalizeCutout } from './image'
-import { currentMemberId } from './members'
+import { currentMemberId, membersOf, ownerOf } from './members'
 import { createPool } from './pool'
 import { KEY_MASK } from './types'
 import type { AddEntry, NewItem, OutfitRecord, Settings, WardrobeItem } from './types'
@@ -62,10 +62,26 @@ export const useStore = create<State>((set, get) => ({
       db.listBgTasks(),
     ])
     let settings = storedSettings
+    let settingsChanged = false
     if (settings.doubaoApiKey?.startsWith(KEY_MASK)) {
       settings = { ...settings, doubaoApiKey: settings.doubaoApiKey.slice(KEY_MASK.length) || undefined }
-      await db.saveSettings(settings)
+      settingsChanged = true
     }
+    const members = membersOf(settings)
+    const memberIds = new Set(members.map((member) => member.id))
+    const unknownOwnerIds = [...new Set([...items, ...outfits].map(ownerOf))]
+      .filter((id) => id.length > 0 && !memberIds.has(id))
+    if (unknownOwnerIds.length) {
+      settings = {
+        ...settings,
+        members: [
+          ...members,
+          ...unknownOwnerIds.map((id, index) => ({ id, name: `成员${members.length + index + 1}` })),
+        ],
+      }
+      settingsChanged = true
+    }
+    if (settingsChanged) await db.saveSettings(settings)
     // 被杀/刷新时正在跑的条目（loading）不可能是完成态，重置回 idle；回到录入页自动补跑
     const addEntries = queueRows.map(({ seq: _seq, ...e }) => ({
       ...e,
