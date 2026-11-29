@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { useStore } from '../store'
 import { importDemoData } from '../demo'
 import { DEFAULT_MEMBER_ID, KEY_MASK, THEMES } from '../types'
+import type { Member } from '../types'
 import { DEFAULT_AI_PROXY } from '../ai'
 import { exportItemsJson, parseItemsJson } from '../backup'
 import { bulkPutItems, saveOutfit } from '../db'
@@ -81,6 +82,7 @@ export default function SettingsPage() {
       setCode(c)
       const existing = new Set(items.map((i) => i.id))
       let added = 0
+      let membersFromBackup: Member[] | undefined
       const r = await cloudRestore(
         settings,
         c,
@@ -91,12 +93,15 @@ export default function SettingsPage() {
         saveOutfit,
         (d, t, label) => setCloudMsg(`${label} ${d}/${t}`),
         async (remoteMembers) => {
-          const merged = new Map(membersOf(settings).map((member) => [member.id, member]))
-          remoteMembers.forEach((member) => merged.set(member.id, member))
-          await saveSettings({ members: [...merged.values()] })
+          membersFromBackup = remoteMembers
         },
       )
       await load()
+      if (membersFromBackup) {
+        const merged = new Map(membersOf(useStore.getState().settings).map((member) => [member.id, member]))
+        membersFromBackup.forEach((member) => merged.set(member.id, member))
+        await saveSettings({ members: [...merged.values()] })
+      }
       const got = `衣服 ${r.items} 件（新增 ${added} · 覆盖更新 ${r.items - added}）、穿搭 ${r.outfits} 条`
       setCloudMsg(
         r.failed
