@@ -376,6 +376,8 @@ try {
   ok(empty.includes('测试长名字成员的衣柜') && empty.includes('还没有衣服'), '切换到长名称成员后显示独立空衣柜')
 
   await switchMember('me', '我的衣柜')
+  await page.click('.tool-wrap > button')
+  await page.waitForSelector('.tool-menu')
   await clickText('移动')
   await page.waitForSelector('.move-banner')
   await page.click('.card[data-item-id="top-a"] .card-select-overlay')
@@ -527,7 +529,7 @@ try {
   const backupText = await page.$eval('.page', (node) => node.innerText)
   ok(putKeys.some((key) => /^meta_members__[a-f0-9]+$/.test(key)), '云备份使用 meta_members__<hash> 上传成员元数据')
   ok(remoteMembers?.some((member) => member.id === memberB.id && member.name === '测试B'), 'meta_members 保存成员 id/name')
-  ok(backupText.includes('衣服 9 件') && backupText.includes('穿搭 1 条'), '云备份结果中的衣物/穿搭数量不计入成员元数据')
+  ok(backupText.includes('的衣服 5 件') && backupText.includes('穿搭 0 条'), '云备份只统计当前成员的衣物/穿搭，不计成员元数据', backupText)
 
   await page.evaluate(async () => {
     const db = await new Promise((resolve, reject) => {
@@ -570,7 +572,7 @@ try {
   ok(restoreText.includes('云恢复完成'), '云恢复成功', restoreText)
   ok(restored.members.some((member) => member.id === memberB.id && member.name === '测试B'), '云恢复合并找回远端成员')
   ok(restored.members.some((member) => member.id === 'local-only' && member.name === '测试本地'), '云恢复保留本地独有成员')
-  ok(restoreText.includes('衣服 9 件') && restoreText.includes('穿搭 1 条'), '云恢复数量不把成员元数据算作衣服或穿搭')
+  ok(restoreText.includes('衣服 0 件') && restoreText.includes('穿搭 0 条'), '云恢复跳过本机已同步的记录且不计成员元数据', restoreText)
   const restoredItems = await readStore('items')
   const restoredOutfits = await readStore('outfits')
   ok(restoredItems.find((item) => item.id === 'top-a')?.ownerId === memberB.id && restoredOutfits[0]?.ownerId === memberB.id, '云恢复保留衣物与穿搭的 ownerId')

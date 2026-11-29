@@ -36,6 +36,7 @@ export async function addItem(item: NewItem): Promise<WardrobeItem> {
     ...item,
     id: crypto.randomUUID(),
     createdAt: Date.now(),
+    updatedAt: Date.now(),
     wearCount: 0,
   }
   await (await db()).put('items', full)
@@ -46,7 +47,7 @@ export async function updateItem(item: WardrobeItem): Promise<void> {
   const d = await db()
   // 已删的不回写：清空衣柜后在飞的批量补抠任务完成时也不能把衣服写回来
   if (!(await d.get('items', item.id))) return
-  await d.put('items', item)
+  await d.put('items', { ...item, updatedAt: Date.now() })
 }
 
 export async function deleteItem(id: string): Promise<void> {
@@ -71,7 +72,7 @@ export async function getOutfitByDate(date: string): Promise<OutfitRecord | unde
 }
 
 export async function saveOutfit(rec: OutfitRecord): Promise<void> {
-  await (await db()).put('outfits', rec)
+  await (await db()).put('outfits', { ...rec, updatedAt: Date.now() })
 }
 
 /** 记录某天穿了哪些衣服，更新每件衣服的 wearCount / lastWornAt */
