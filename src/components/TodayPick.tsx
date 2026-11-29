@@ -251,7 +251,7 @@ export default function TodayPick({
   const [busy, setBusy] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
   const photoUrl = useBlobUrl(existing?.photo)
-  const rk = useMemo(() => rank(items, ctx, seed), [items, ctx, seed])
+  const rk = useMemo(() => rank(memberItems, ctx, seed), [memberItems, ctx, seed])
   const base = useMemo(() => compose(rk, ctx, seed, avoid), [rk, ctx, seed, avoid])
   const worn = existing?.itemIds
   // 推荐（或今天记下的）那几件，排在候选最前面
@@ -266,14 +266,17 @@ export default function TodayPick({
     () =>
       ROWS.map((cat) => {
         const ranked = (SLOT_ORDER as string[]).includes(cat) ? rk.bySlot[cat as Slot] : []
-        const list = [...ranked, ...items.filter((i) => i.category === cat && !ranked.includes(i))]
+        const list = [...ranked, ...memberItems.filter((i) => i.category === cat && !ranked.includes(i))]
         const ordered = [...list.filter((i) => anchor.includes(i.id)), ...list.filter((i) => !anchor.includes(i.id))]
-        return { cat, list: ordered, picked: ordered.filter((i) => ids.includes(i.id)) }
-      }).filter((r) => r.list.length > 0),
-    [items, rk, anchor, ids],
+        const picked = ids
+          .map((id) => items.find((item) => item.id === id))
+          .filter((item): item is WardrobeItem => !!item && item.category === cat)
+        return { cat, list: ordered, picked }
+      }).filter((r) => r.list.length > 0 || r.picked.length > 0),
+    [memberItems, items, rk, anchor, ids],
   )
 
-  if (!items.length && mode === 'today') return <div className="rec rec-empty">👗 {missingHint(items, ctx)}</div>
+  if (!memberItems.length && mode === 'today') return <div className="rec rec-empty">👗 {missingHint(memberItems, ctx)}</div>
 
   const slots: Rec['slots'] = {}
   for (const id of ids) {
@@ -399,7 +402,7 @@ export default function TodayPick({
         <b>{mode === 'edit' ? '修改这天的穿搭' : '今天穿这套'}</b>
         <span className="muted">点卡片换衣服，品牌备注都写在图下面</span>
       </div>
-      {!base && mode === 'today' && <div className="muted">👗 {missingHint(items, ctx)}</div>}
+      {!base && mode === 'today' && <div className="muted">👗 {missingHint(memberItems, ctx)}</div>}
 
       {rows.map((r) => {
         if (openCat === r.cat) {

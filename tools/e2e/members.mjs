@@ -640,6 +640,13 @@ try {
   await page.waitForSelector('.outfit .rec')
   const selectedPastItem = await page.$eval('.outfit .rec .outfit-card[data-cat="top"]', (card) => card.dataset.ids)
   ok(selectedPastItem === 'top-c', '编辑历史穿搭时仍选中已移动的衣物')
+  await page.click('.outfit .rec .outfit-card[data-cat="top"]')
+  await page.waitForSelector('.outfit .rec .outfit-card.open[data-cat="top"]')
+  ok(
+    !(await page.$('.outfit .rec .outfit-card.open[data-cat="top"] .pick-option[data-id="top-c"]')),
+    '已移动衣物保留为选中项但不出现在原成员候选中',
+  )
+  await page.click('.outfit .rec .outfit-card.open[data-cat="top"] .oc-close')
   const noteInput = '.outfit .rec textarea.rec-note'
   await page.click(noteInput)
   await page.keyboard.down('Control')
