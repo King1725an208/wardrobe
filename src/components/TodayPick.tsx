@@ -280,7 +280,7 @@ export default function TodayPick({
     [memberItems, items, rk, anchor, ids],
   )
 
-  if (!memberItems.length && mode === 'today') return <div className="rec rec-empty">👗 {missingHint(memberItems, ctx)}</div>
+  if (!memberItems.length && !existing && mode === 'today') return <div className="rec rec-empty">👗 {missingHint(memberItems, ctx)}</div>
 
   const slots: Rec['slots'] = {}
   for (const id of ids) {

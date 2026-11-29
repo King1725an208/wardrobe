@@ -659,16 +659,16 @@ try {
   await page.waitForSelector('.outfit .rec')
   const selectedPastItem = await page.$eval('.outfit .rec .outfit-card[data-cat="top"]', (card) => card.dataset.ids)
   ok(selectedPastItem === 'top-c', '编辑历史穿搭时仍选中已移动的衣物')
-  await page.click('.outfit .rec .outfit-card[data-cat="top"]')
+  await page.$eval('.outfit .rec .outfit-card[data-cat="top"]', (card) => card.click())
   await page.waitForSelector('.outfit .rec .outfit-card.open[data-cat="top"]')
-  await page.click('.outfit .rec .outfit-card.open[data-cat="top"] .oc-close')
-  await page.click('.outfit .rec .outfit-card[data-cat="shoes"]')
+  await page.$eval('.outfit .rec .outfit-card.open[data-cat="top"] .oc-close', (button) => button.click())
+  await page.$eval('.outfit .rec .outfit-card[data-cat="shoes"]', (card) => card.click())
   await page.waitForSelector('.outfit .rec .outfit-card.open[data-cat="shoes"]')
   ok(
     !!(await page.$('.outfit .rec .outfit-card.open[data-cat="shoes"] .pick-option[data-id="shoes-a"]')),
     '历史记录中移动后的鞋仍可作为选中项取消',
   )
-  await page.click('.outfit .rec .outfit-card.open[data-cat="shoes"] .pick-option[data-id="shoes-a"]')
+  await page.$eval('.outfit .rec .outfit-card.open[data-cat="shoes"] .pick-option[data-id="shoes-a"]', (option) => option.click())
   await page.waitForFunction(() => !document.querySelector('.outfit .rec .outfit-card[data-cat="shoes"]'))
   ok(!(await page.$('.outfit .rec .pick-option[data-id="shoes-a"]')), '取消选择后移动的鞋不再作为候选')
   const noteInput = '.outfit .rec textarea.rec-note'
@@ -677,8 +677,7 @@ try {
   await page.keyboard.press('A')
   await page.keyboard.up('Control')
   await page.keyboard.type('移动后仍保留')
-  await page.$eval('.outfit .rec button.primary', (button) => button.scrollIntoView({ block: 'center' }))
-  await page.click('.outfit .rec button.primary')
+  await page.$eval('.outfit .rec button.primary', (button) => button.click())
   await page.waitForFunction(() => !document.querySelector('.outfit .rec'))
   const movedRecord = await page.evaluate(async () => {
     const db = await new Promise((resolve, reject) => {
@@ -718,6 +717,118 @@ try {
       movedRecord.shoeItem.wearCount === 0 &&
       movedRecord.shoeItem.lastWornAt === undefined,
     '取消选择移到其他成员的鞋后会撤回其穿着次数',
+  )
+
+  const today = await page.evaluate(() => {
+    const date = new Date()
+    const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+    return { date: key, timestamp: new Date(`${key}T12:00:00`).getTime() }
+  })
+  await page.evaluate(async ({ today }) => {
+    const db = await new Promise((resolve, reject) => {
+      const request = indexedDB.open('wardrobe')
+      request.onsuccess = () => resolve(request.result)
+      request.onerror = () => reject(request.error)
+    })
+    const tx = db.transaction(['items', 'outfits', 'settings'], 'readwrite')
+    tx.objectStore('items').put({
+      id: 'today-only',
+      category: 'top',
+      season: '春秋',
+      colors: ['灰'],
+      styles: ['通勤'],
+      brand: '测试今日衣物',
+      createdAt: Date.now() + 1,
+      wearCount: 1,
+      lastWornAt: today.timestamp,
+      ownerId: 'local-only',
+    })
+    tx.objectStore('outfits').put({
+      id: 'today-moved',
+      date: today.date,
+      itemIds: ['today-only'],
+      note: '今日原始感想',
+      createdAt: Date.now(),
+      ownerId: 'local-only',
+    })
+    const settingsStore = tx.objectStore('settings')
+    const request = settingsStore.get('main')
+    request.onsuccess = () => settingsStore.put({
+      ...request.result,
+      value: { ...request.result.value, currentMember: 'local-only' },
+    })
+    await new Promise((resolve, reject) => {
+      tx.oncomplete = resolve
+      tx.onerror = () => reject(tx.error)
+    })
+    db.close()
+  }, { today })
+  await page.reload({ waitUntil: 'networkidle0' })
+  await page.waitForFunction(() => document.querySelector('.member-heading h1')?.innerText.includes('测试本地的衣柜'))
+  await page.click('.card[data-item-id="today-only"] .card-img')
+  await page.waitForSelector('.page label')
+  await page.$$eval('.chips button', (buttons) => buttons.find((button) => button.innerText.includes('测试B'))?.click())
+  await page.waitForFunction(async (ownerId) => {
+    const db = await new Promise((resolve) => {
+      const request = indexedDB.open('wardrobe')
+      request.onsuccess = () => resolve(request.result)
+    })
+    const item = await new Promise((resolve) => {
+      const request = db.transaction('items').objectStore('items').get('today-only')
+      request.onsuccess = () => resolve(request.result)
+    })
+    db.close()
+    return item?.ownerId === ownerId
+  }, {}, memberB.id)
+  await page.click('.page button.back')
+  await page.waitForSelector('.member-heading h1')
+  await page.click('.tabbar button:nth-child(2)')
+  await page.waitForSelector('.page .rec textarea.rec-note')
+  const todaySelection = await page.$eval('.page .rec .outfit-card[data-cat="top"]', (card) => card.dataset.ids)
+  const todayNote = await page.$eval('.page .rec textarea.rec-note', (textarea) => textarea.value)
+  ok(todaySelection === 'today-only', '成员衣物移空后今日编辑器仍显示已记录衣物')
+  ok(todayNote === '今日原始感想', '成员衣物移空后今日编辑器仍显示感想框')
+  await page.click('.page .rec textarea.rec-note')
+  await page.keyboard.down('Control')
+  await page.keyboard.press('A')
+  await page.keyboard.up('Control')
+  await page.keyboard.type('移动后更新感想')
+  await page.$eval('.page .rec button.primary', (button) => button.scrollIntoView({ block: 'center' }))
+  await page.click('.page .rec button.primary')
+  await page.waitForFunction(async () => {
+    const db = await new Promise((resolve) => {
+      const request = indexedDB.open('wardrobe')
+      request.onsuccess = () => resolve(request.result)
+    })
+    const outfit = await new Promise((resolve) => {
+      const request = db.transaction('outfits').objectStore('outfits').get('today-moved')
+      request.onsuccess = () => resolve(request.result)
+    })
+    db.close()
+    return outfit?.note === '移动后更新感想'
+  })
+  const todayRecord = await page.evaluate(async () => {
+    const db = await new Promise((resolve, reject) => {
+      const request = indexedDB.open('wardrobe')
+      request.onsuccess = () => resolve(request.result)
+      request.onerror = () => reject(request.error)
+    })
+    const outfit = await new Promise((resolve) => {
+      const request = db.transaction('outfits').objectStore('outfits').get('today-moved')
+      request.onsuccess = () => resolve(request.result)
+    })
+    const item = await new Promise((resolve) => {
+      const request = db.transaction('items').objectStore('items').get('today-only')
+      request.onsuccess = () => resolve(request.result)
+    })
+    db.close()
+    return { outfit, item }
+  })
+  ok(
+    todayRecord.outfit.itemIds.includes('today-only') &&
+      todayRecord.outfit.note === '移动后更新感想' &&
+      todayRecord.item.ownerId === memberB.id,
+    '成员衣物移空后仍可保存今日感想且保留已移动衣物',
   )
   console.log(`截图已保存到 ${SHOT_DIR}/members-{wardrobe,switch,today,settings,move}.png`)
 } finally {
