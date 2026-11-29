@@ -191,3 +191,11 @@ export async function putBgTask(t: BgTask): Promise<void> {
 export async function deleteBgTask(itemId: string): Promise<void> {
   await (await db()).delete('bgTasks', itemId)
 }
+
+/** 清空本机衣服/穿搭/未完成的录入与后台任务（设置和口令保留），用于重新云恢复 */
+export async function clearWardrobe(): Promise<void> {
+  const d = await db()
+  for (const name of ['items', 'outfits', 'addQueue', 'bgTasks'] as const) {
+    await d.clear(name)
+  }
+}
