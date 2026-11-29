@@ -121,10 +121,12 @@ export type BackupResult = {
   outfits: number
 }
 
-/** 成员分桶：默认成员沿用根目录（兼容旧备份），其他成员用 code_成员id 命名空间，互不影响 */
-function memberSpace(code: string, memberId: string): string {
-  return memberId === DEFAULT_MEMBER_ID ? code : `${code}_${memberId}`
-}
+const MEMBER_PREFIX = 'm_'
+/** 成员分桶：都在同一个取件码目录里，非默认成员的条目 key 加前缀（兼容网关的取件码格式与旧备份） */
+const keyOf = (memberId: string, key: string): string => (memberId === DEFAULT_MEMBER_ID ? key : `${MEMBER_PREFIX}${memberId}__${key}`)
+/** 远端条目是否属于这个成员的桶：默认成员=无前缀条目（旧备份都在这），其他成员=带自己前缀的 */
+const inScope = (memberId: string, key: string): boolean =>
+  memberId === DEFAULT_MEMBER_ID ? !key.startsWith(MEMBER_PREFIX) : key.startsWith(`${MEMBER_PREFIX}${memberId}__`)
 
 /** 本机记住每件「上次备份的 hash + 修订号」，内容没变的整件跳过序列化和上传 */
 type HashMap = Record<string, { h: string; r: number }>
@@ -160,14 +162,13 @@ export async function cloudBackup(
   onProgress: Progress,
   opts: { safeRemove?: boolean } = {},
 ): Promise<BackupResult> {
-  const space = memberSpace(code, memberId)
-  const base = `${cloudBase(s)}/${space}`
+  const base = `${cloudBase(s)}/${code}`
   const remote = (await call(s, base)) as { items: { id: string; hash: string }[] }
   const remoteHash = new Map(remote.items.map((r) => [r.id, r.hash]))
-  const cached = loadHashes(space)
+  const cached = loadHashes(memberId)
   const entries: JsonEntry[] = [
-    ...items.map((it) => ({ key: it.id, rev: it.updatedAt ?? it.createdAt, toJson: () => itemToJson(it) })),
-    ...outfits.map((o) => ({ key: OUTFIT_PREFIX + o.id, rev: o.updatedAt ?? o.createdAt, toJson: () => outfitToJson(o) })),
+    ...items.map((it) => ({ key: keyOf(memberId, it.id), rev: it.updatedAt ?? it.createdAt, toJson: () => itemToJson(it) })),
+    ...outfits.map((o) => ({ key: keyOf(memberId, OUTFIT_PREFIX + o.id), rev: o.updatedAt ?? o.createdAt, toJson: () => outfitToJson(o) })),
   ]
 
   let done = 0
@@ -199,21 +200,28 @@ export async function cloudBackup(
     done++
     onProgress(done, entries.length, '正在备份…')
   })
-  saveHashes(space, cached)
+  saveHashes(memberId, cached)
 
-  // 成员名单始终放取件码根目录，全家共享一份（不因成员桶被误删）
+  // 成员名单放取件码根目录，全家共享一份
   if (s.members?.length) {
     try {
       const body = JSON.stringify({ members: s.members })
       const hash = await sha16(body)
-      await call(s, `${cloudBase(s)}/${code}/items/meta_members__${hash}`, { method: 'PUT', body })
+      await call(s, `${base}/items/meta_members__${hash}`, { method: 'PUT', body })
     } catch {
       /* 名单传失败不阻塞衣服备份 */
     }
   }
 
   const localKeys = new Set(entries.map((en) => en.key))
-  let stale = remote.items.filter((r) => !localKeys.has(r.id))
+  let stale = remote.items.filter(
+    (r) =>
+      !r.id.startsWith('meta_') && // 成员名单永不当多余删
+      inScope(memberId, r.id) &&
+      !localKeys.has(r.id) &&
+      // 只删确定是「本机这边传上去又删掉了」的：带本成员前缀，或缓存里传过
+      (r.id.startsWith(MEMBER_PREFIX) || r.id in cached),
+  )
   // 自动备份不做大批量删除：万一本机数据被系统清掉了，不能顺手把云端也清空
   if (opts.safeRemove && stale.length > 3 && stale.length > remote.items.length / 5) stale = []
   let removed = 0
@@ -226,7 +234,7 @@ export async function cloudBackup(
       error = e instanceof Error ? e.message : String(e)
     }
   })
-  saveHashes(space, cached)
+  saveHashes(memberId, cached)
   return {
     uploaded,
     skipped: entries.length - uploaded - failed,
@@ -249,15 +257,12 @@ export async function cloudRestore(
   onProgress: Progress,
   onMembers?: (members: Member[]) => Promise<void>,
 ): Promise<{ total: number; items: number; outfits: number; failed: number; error: string }> {
-  const space = memberSpace(code, memberId)
-  const base = `${cloudBase(s)}/${space}`
+  const base = `${cloudBase(s)}/${code}`
   const remote = (await call(s, base)) as { items: { id: string; hash: string }[] }
-  // 成员名单存在取件码根目录；非默认成员恢复时也要去根目录把它捞回来
-  const root = space === code ? remote : ((await call(s, `${cloudBase(s)}/${code}`)) as { items: { id: string; hash: string }[] })
-  const meta = root.items.filter((r) => r.id.startsWith('meta_'))
-  const entries = remote.items.filter((r) => !r.id.startsWith('meta_'))
+  const meta = remote.items.filter((r) => r.id.startsWith('meta_'))
+  const entries = remote.items.filter((r) => !r.id.startsWith('meta_') && inScope(memberId, r.id))
   if (!entries.length && !meta.length) throw new Error('这个取件码下还没有备份')
-  const cached = loadHashes(space)
+  const cached = loadHashes(memberId)
   const total = entries.length + meta.length
   let done = 0
   let items = 0
@@ -265,15 +270,16 @@ export async function cloudRestore(
   let failed = 0
   let error = ''
   onProgress(0, total, '正在恢复…')
-  const handle = async (r: { id: string; hash: string }, fromRoot = false) => {
+  const handle = async (r: { id: string; hash: string }, isMeta = false) => {
     try {
-      // 本机已有同 hash 的记录：跳过下载（衣服被本机删过的不跳，缓存里没有它）
-      if (!fromRoot && localKeys.has(r.id) && cached[r.id]?.h === r.hash) {
+      // 本机已有同 hash 的记录：跳过下载（衣服被本机删过的不跳，让它完整回来）
+      const bareId = r.id.startsWith(MEMBER_PREFIX) ? r.id.slice(r.id.indexOf('__') + 2) : r.id
+      if (!isMeta && localKeys.has(bareId) && cached[r.id]?.h === r.hash) {
         done++
         onProgress(done, total, '正在恢复…')
         return
       }
-      const raw = await call(s, `${fromRoot ? `${cloudBase(s)}/${code}` : base}/items/${r.id}__${r.hash}`)
+      const raw = await call(s, `${base}/items/${r.id}__${r.hash}`)
       if (r.id.startsWith('meta_')) {
         const members = (raw as { members?: unknown } | null)?.members
         if (
@@ -289,14 +295,14 @@ export async function cloudRestore(
           throw new Error('成员备份数据不完整或已损坏')
         }
         if (onMembers) await onMembers(members as Member[])
-      } else if (r.id.startsWith(OUTFIT_PREFIX)) {
+      } else if (bareId.startsWith(OUTFIT_PREFIX)) {
         await onOutfit(await jsonToOutfit(raw))
         outfits++
       } else {
         await onItem(await jsonToItem(raw))
         items++
       }
-      if (!fromRoot) cached[r.id] = { h: r.hash, r: 0 }
+      if (!isMeta) cached[r.id] = { h: r.hash, r: 0 }
     } catch (e) {
       failed++
       error = e instanceof Error ? e.message : String(e)
@@ -306,6 +312,6 @@ export async function cloudRestore(
   }
   await pool(meta, 2, (r) => handle(r, true))
   await pool(entries, 2, (r) => handle(r))
-  saveHashes(space, cached)
+  saveHashes(memberId, cached)
   return { total, items, outfits, failed, error }
 }
