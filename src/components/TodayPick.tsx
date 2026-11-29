@@ -271,7 +271,11 @@ export default function TodayPick({
         const picked = ids
           .map((id) => items.find((item) => item.id === id))
           .filter((item): item is WardrobeItem => !!item && item.category === cat)
-        return { cat, list: ordered, picked }
+        return {
+          cat,
+          list: [...picked.filter((item) => !ordered.some((candidate) => candidate.id === item.id)), ...ordered],
+          picked,
+        }
       }).filter((r) => r.list.length > 0 || r.picked.length > 0),
     [memberItems, items, rk, anchor, ids],
   )

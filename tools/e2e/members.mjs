@@ -589,17 +589,19 @@ try {
     })
     const tx = db.transaction(['items', 'outfits'], 'readwrite')
     const items = tx.objectStore('items')
-    const request = items.get('top-c')
-    request.onsuccess = () => {
-      const item = request.result
-      item.wearCount = 1
-      item.lastWornAt = past.timestamp
-      items.put(item)
+    for (const id of ['top-c', 'shoes-a']) {
+      const request = items.get(id)
+      request.onsuccess = () => {
+        const item = request.result
+        item.wearCount = 1
+        item.lastWornAt = past.timestamp
+        items.put(item)
+      }
     }
     tx.objectStore('outfits').put({
       id: 'moved-record',
       date: past.date,
-      itemIds: ['top-c'],
+      itemIds: ['top-c', 'shoes-a'],
       note: '旧感想',
       createdAt: 1700000000000,
       ownerId: 'me',
@@ -631,6 +633,23 @@ try {
   }, {}, memberB.id)
   await page.click('.page button.back')
   await page.waitForSelector('.member-heading h1')
+  await page.click('.card[data-item-id="shoes-a"] .card-img')
+  await page.waitForSelector('.page label')
+  await page.$$eval('.chips button', (buttons) => buttons.find((button) => button.innerText.includes('测试B'))?.click())
+  await page.waitForFunction(async (ownerId) => {
+    const db = await new Promise((resolve) => {
+      const request = indexedDB.open('wardrobe')
+      request.onsuccess = () => resolve(request.result)
+    })
+    const item = await new Promise((resolve) => {
+      const request = db.transaction('items').objectStore('items').get('shoes-a')
+      request.onsuccess = () => resolve(request.result)
+    })
+    db.close()
+    return item?.ownerId === ownerId
+  }, {}, memberB.id)
+  await page.click('.page button.back')
+  await page.waitForSelector('.member-heading h1')
   await page.click('.tabbar button:nth-child(2)')
   await page.waitForSelector('.outfit')
   await page.waitForFunction(() => document.querySelector('.outfit')?.innerText.includes('旧感想'))
@@ -642,11 +661,16 @@ try {
   ok(selectedPastItem === 'top-c', '编辑历史穿搭时仍选中已移动的衣物')
   await page.click('.outfit .rec .outfit-card[data-cat="top"]')
   await page.waitForSelector('.outfit .rec .outfit-card.open[data-cat="top"]')
-  ok(
-    !(await page.$('.outfit .rec .outfit-card.open[data-cat="top"] .pick-option[data-id="top-c"]')),
-    '已移动衣物保留为选中项但不出现在原成员候选中',
-  )
   await page.click('.outfit .rec .outfit-card.open[data-cat="top"] .oc-close')
+  await page.click('.outfit .rec .outfit-card[data-cat="shoes"]')
+  await page.waitForSelector('.outfit .rec .outfit-card.open[data-cat="shoes"]')
+  ok(
+    !!(await page.$('.outfit .rec .outfit-card.open[data-cat="shoes"] .pick-option[data-id="shoes-a"]')),
+    '历史记录中移动后的鞋仍可作为选中项取消',
+  )
+  await page.click('.outfit .rec .outfit-card.open[data-cat="shoes"] .pick-option[data-id="shoes-a"]')
+  await page.waitForFunction(() => !document.querySelector('.outfit .rec .outfit-card[data-cat="shoes"]'))
+  ok(!(await page.$('.outfit .rec .pick-option[data-id="shoes-a"]')), '取消选择后移动的鞋不再作为候选')
   const noteInput = '.outfit .rec textarea.rec-note'
   await page.click(noteInput)
   await page.keyboard.down('Control')
@@ -666,19 +690,34 @@ try {
       const request = db.transaction('outfits').objectStore('outfits').get('moved-record')
       request.onsuccess = () => resolve(request.result)
     })
-    const item = await new Promise((resolve) => {
+    const topItem = await new Promise((resolve) => {
       const request = db.transaction('items').objectStore('items').get('top-c')
       request.onsuccess = () => resolve(request.result)
     })
+    const shoeItem = await new Promise((resolve) => {
+      const request = db.transaction('items').objectStore('items').get('shoes-a')
+      request.onsuccess = () => resolve(request.result)
+    })
     db.close()
-    return { outfit, item }
+    return { outfit, topItem, shoeItem }
   })
-  ok(movedRecord.outfit.note === '移动后仍保留' && movedRecord.outfit.itemIds.includes('top-c'), '修改历史感想时保留已移动衣物 ID')
   ok(
-    movedRecord.item.ownerId === memberB.id &&
-      movedRecord.item.wearCount === 1 &&
-      movedRecord.item.lastWornAt === past.timestamp,
+    movedRecord.outfit.note === '移动后仍保留' &&
+      movedRecord.outfit.itemIds.includes('top-c') &&
+      !movedRecord.outfit.itemIds.includes('shoes-a'),
+    '修改历史感想时保留上衣并移除已取消选择的鞋',
+  )
+  ok(
+    movedRecord.topItem.ownerId === memberB.id &&
+      movedRecord.topItem.wearCount === 1 &&
+      movedRecord.topItem.lastWornAt === past.timestamp,
     '仅修改感想不会撤销已移动衣物的穿着次数',
+  )
+  ok(
+    movedRecord.shoeItem.ownerId === memberB.id &&
+      movedRecord.shoeItem.wearCount === 0 &&
+      movedRecord.shoeItem.lastWornAt === undefined,
+    '取消选择移到其他成员的鞋后会撤回其穿着次数',
   )
   console.log(`截图已保存到 ${SHOT_DIR}/members-{wardrobe,switch,today,settings,move}.png`)
 } finally {
