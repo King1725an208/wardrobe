@@ -33,7 +33,6 @@ export default function SettingsPage() {
   const [demoMsg, setDemoMsg] = useState('')
   const [key, setKey] = useState(settings.doubaoApiKey ? KEY_MASK : '')
   const [cleared, setCleared] = useState(false)
-  const [model, setModel] = useState(settings.doubaoModel ?? 'doubao-seed-2.1-lite')
   const [proxy, setProxy] = useState(settings.aiProxyUrl ?? DEFAULT_AI_PROXY)
   const [savedOpen, setSavedOpen] = useState(false)
   const [removeBg, setRemoveBg] = useState(settings.removeBg !== false)
@@ -190,7 +189,6 @@ export default function SettingsPage() {
   const save = () => {
     saveSettings({
       doubaoApiKey: key === KEY_MASK ? settings.doubaoApiKey : clean(key) || undefined,
-      doubaoModel: model || undefined,
       aiProxyUrl: proxy.trim() || undefined,
       removeBg,
       oftenDays,
@@ -295,8 +293,7 @@ export default function SettingsPage() {
         </button>
       )}
       <p className="muted">走内置火山网关时填函数里设的口令（APP_TOKEN），AI 和云备份共用；自建直连中转时填方舟 API Key。</p>
-      <label>模型</label>
-      <input value={model} onChange={(e) => setModel(e.target.value)} />
+      <p className="muted">识图模型：seed-2.1-lite（识别失败自动用 Pro 兜底）；去背景：seedream-5.0-flash。</p>
       <label className="row">
         <input type="checkbox" checked={removeBg} onChange={(e) => setRemoveBg(e.target.checked)} />
         录入时自动去背景（Seedream，每张约 1 分钟；失败用原图）

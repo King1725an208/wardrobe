@@ -102,14 +102,11 @@ function arkUrl(base: string, path: '/chat/completions' | '/images/generations')
 /** 调豆包视觉模型识别衣服属性；无 key 返回 null，失败抛出带中文说明的 Error */
 export async function identifyClothing(photo: Blob, s: Settings): Promise<AiGuess | null> {
   if (!s.doubaoApiKey) return null
-  const model = s.doubaoModel || DEFAULT_MODEL
   const image = await blobToDataUrl(await downscaleForAi(photo))
   try {
-    return await identifyWith(image, model, s)
-  } catch (e) {
-    // 默认走便宜的 lite；它返回非法/解析失败时降级到 pro 重试一次，疑难图不丢准；
-    // 用户手动指定过模型则不自动降级
-    if (s.doubaoModel) throw e
+    return await identifyWith(image, DEFAULT_MODEL, s)
+  } catch {
+    // lite 返回非法/解析失败时降级到 pro 重试一次，疑难图不丢准
     return identifyWith(image, FALLBACK_MODEL, s)
   }
 }
@@ -214,7 +211,7 @@ export async function removeBackground(photo: Blob, s: Settings): Promise<Blob> 
       },
       body: JSON.stringify({
         // flash 0.12 元/张（pro 0.30），同接口实测出图质量无差，速度还快一倍
-        model: s.bgModel || 'doubao-seedream-5-0-flash',
+        model: 'doubao-seedream-5-0-flash',
         prompt: '去掉背景，只保留这件衣物/鞋/包，让衣物呈熨烫平整、平铺的效果（去除褶皱），放在纯白色背景正中，背景必须干净纯白，不要有阴影、灰块、渐变或任何杂色，保持款式、颜色、图案细节完全不变，不要添加任何东西',
         image,
         response_format: 'b64_json',
