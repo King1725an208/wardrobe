@@ -22,8 +22,9 @@ const VALID_CATEGORIES: Category[] = [
 ]
 const VALID_SEASONS: Season[] = ['夏', '春秋', '冬']
 
-/** 默认识别模型（doubao-seed-2.1-turbo 即将下线；pro 视觉理解更准、实测更快） */
-const DEFAULT_MODEL = 'doubao-seed-2.1-pro'
+/** 默认识别模型：lite 价格是 pro 的 1/9，识图够用；解析失败/返回非法时自动降级重试 pro */
+const DEFAULT_MODEL = 'doubao-seed-2.1-lite'
+const FALLBACK_MODEL = 'doubao-seed-2.1-pro'
 
 /** 识别提示词：标准色表 + 风格定义 + 忽略背景 + 连衣裙/下装辨析 + few-shot 示例 */
 const IDENTIFY_PROMPT = `你是电子衣柜的服装录入助手。照片里是一件待录入的衣物（可能挂在衣架或门后），请忽略背景（门、衣架、地板、人等），只描述衣物本身。只输出一个 JSON 对象，不要输出任何其他文字、解释或 markdown。
@@ -102,8 +103,19 @@ function arkUrl(base: string, path: '/chat/completions' | '/images/generations')
 export async function identifyClothing(photo: Blob, s: Settings): Promise<AiGuess | null> {
   if (!s.doubaoApiKey) return null
   const model = s.doubaoModel || DEFAULT_MODEL
-  const base = proxyBase(s)
   const image = await blobToDataUrl(await downscaleForAi(photo))
+  try {
+    return await identifyWith(image, model, s)
+  } catch (e) {
+    // 默认走便宜的 lite；它返回非法/解析失败时降级到 pro 重试一次，疑难图不丢准；
+    // 用户手动指定过模型则不自动降级
+    if (s.doubaoModel) throw e
+    return identifyWith(image, FALLBACK_MODEL, s)
+  }
+}
+
+async function identifyWith(image: string, model: string, s: Settings): Promise<AiGuess> {
+  const base = proxyBase(s)
   let resp: Response
   try {
     resp = await fetch(arkUrl(base, '/chat/completions'), {
@@ -177,6 +189,8 @@ export async function identifyClothing(photo: Blob, s: Settings): Promise<AiGues
     }
     if (raw.brand) guess.brand = String(raw.brand)
     if (raw.material) guess.material = String(raw.material)
+    // 一个有效字段都没有等于没识别出来：抛错让默认 lite 降级到 pro 重试
+    if (!Object.keys(guess).length) throw new Error('AI 返回的字段都不可用')
     return guess
   }
 }
@@ -199,7 +213,8 @@ export async function removeBackground(photo: Blob, s: Settings): Promise<Blob> 
         Authorization: `Bearer ${s.doubaoApiKey}`,
       },
       body: JSON.stringify({
-        model: s.bgModel || 'doubao-seedream-5-0-pro',
+        // flash 0.12 元/张（pro 0.30），同接口实测出图质量无差，速度还快一倍
+        model: s.bgModel || 'doubao-seedream-5-0-flash',
         prompt: '去掉背景，只保留这件衣物/鞋/包，让衣物呈熨烫平整、平铺的效果（去除褶皱），放在纯白色背景正中，背景必须干净纯白，不要有阴影、灰块、渐变或任何杂色，保持款式、颜色、图案细节完全不变，不要添加任何东西',
         image,
         response_format: 'b64_json',

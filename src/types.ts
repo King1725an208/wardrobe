@@ -197,10 +197,10 @@ export interface Settings {
   members?: Member[]
   currentMember?: string
   doubaoApiKey?: string
-  doubaoModel?: string // 默认 doubao-seed-2.1-pro（turbo 即将下线）
+  doubaoModel?: string // 默认 doubao-seed-2.1-lite（识别失败自动重试 pro）
   aiProxyUrl?: string // 留空用默认代理
   removeBg?: boolean // 录入时用 Seedream 去背景（默认开）
-  bgModel?: string // 默认 doubao-seedream-5-0-pro
+  bgModel?: string // 默认 doubao-seedream-5-0-flash
   oftenDays?: number // 默认 90
   oftenCount?: number // 默认 3
   rarelyDays?: number // 默认 180
