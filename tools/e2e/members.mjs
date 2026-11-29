@@ -610,6 +610,8 @@ try {
     })
     db.close()
   }, { past })
+  await page.reload({ waitUntil: 'networkidle0' })
+  await page.waitForSelector('.member-heading h1')
   await page.click('.tabbar button:nth-child(1)')
   await page.waitForSelector('.member-heading h1')
   await page.click('.card[data-item-id="top-c"] .card-img')
