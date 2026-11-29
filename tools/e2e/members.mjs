@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import puppeteer from 'puppeteer-core'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
-const DIST = path.join(ROOT, 'dist')
+const DIST = path.resolve(ROOT, 'dist')
 const CHROME = process.env.CHROME_PATH || '/usr/bin/google-chrome'
 const SHOT_DIR = process.env.SHOT_DIR || '/tmp/shots'
 await mkdir(SHOT_DIR, { recursive: true })
@@ -24,18 +24,23 @@ const TYPES = {
   '.webmanifest': 'application/manifest+json',
 }
 const server = createServer(async (req, res) => {
-  let file = decodeURIComponent(req.url.split('?')[0]).replace(/^\/wardrobe/, '')
-  if (file === '/' || file === '') file = '/index.html'
   try {
-    const body = await readFile(path.join(DIST, file))
+    let file = decodeURIComponent((req.url ?? '/').split('?')[0]).replace(/^\/wardrobe(?=\/|$)/, '')
+    if (file === '/' || file === '') file = '/index.html'
+    const resolved = path.resolve(DIST, `.${file}`)
+    if (resolved !== DIST && !resolved.startsWith(`${DIST}${path.sep}`)) {
+      res.writeHead(404).end()
+      return
+    }
+    const body = await readFile(resolved)
     res.writeHead(200, { 'content-type': TYPES[path.extname(file)] ?? 'application/octet-stream' })
     res.end(body)
   } catch {
     res.writeHead(404).end()
   }
 })
-await new Promise((resolve) => server.listen(0, resolve))
-const BASE_URL = `http://localhost:${server.address().port}/wardrobe/`
+await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+const BASE_URL = `http://127.0.0.1:${server.address().port}/wardrobe/`
 
 let failures = 0
 const ok = (condition, name, extra = '') => {
