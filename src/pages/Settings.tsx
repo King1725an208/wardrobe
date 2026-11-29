@@ -33,7 +33,7 @@ export default function SettingsPage() {
   const [demoMsg, setDemoMsg] = useState('')
   const [key, setKey] = useState(settings.doubaoApiKey ? KEY_MASK : '')
   const [cleared, setCleared] = useState(false)
-  const [model, setModel] = useState(settings.doubaoModel ?? 'doubao-seed-2.1-pro')
+  const [model, setModel] = useState(settings.doubaoModel ?? 'doubao-seed-2.1-lite')
   const [proxy, setProxy] = useState(settings.aiProxyUrl ?? DEFAULT_AI_PROXY)
   const [savedOpen, setSavedOpen] = useState(false)
   const [removeBg, setRemoveBg] = useState(settings.removeBg !== false)
