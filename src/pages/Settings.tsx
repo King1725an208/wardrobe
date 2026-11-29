@@ -5,9 +5,9 @@ import { DEFAULT_MEMBER_ID, KEY_MASK, THEMES } from '../types'
 import type { Member } from '../types'
 import { DEFAULT_AI_PROXY } from '../ai'
 import { exportItemsJson, parseItemsJson } from '../backup'
-import { bulkPutItems, saveOutfit } from '../db'
+import { bulkPutItems, clearWardrobe, saveOutfit } from '../db'
 import { cloudBackup, cloudRestore, getBackupCode, setBackupCode } from '../cloud'
-import { ensurePersisted, markBackup, useBackupStatus } from '../autobackup'
+import { clearCleared, ensurePersisted, markBackup, markCleared, useBackupStatus } from '../autobackup'
 import { localDate } from '../date'
 import { avatarOf, currentMemberId, memberColor, membersOf, ownerOf } from '../members'
 
@@ -96,6 +96,7 @@ export default function SettingsPage() {
         },
       )
       await load()
+      clearCleared() // 恢复成功：解除清空后的自动备份暂停
       if (membersFromBackup) {
         const merged = new Map(membersOf(useStore.getState().settings).map((member) => [member.id, member]))
         membersFromBackup.forEach((member) => merged.set(member.id, member))
@@ -341,6 +342,20 @@ export default function SettingsPage() {
         </button>
       </div>
       {cloudMsg && <p className={cloudMsg.startsWith('⚠️') ? 'muted' : 'ok'}>{cloudMsg}</p>}
+      <button
+        type="button"
+        className="member-switch muted"
+        onClick={async () => {
+          if (!window.confirm('清空本机所有衣服和穿搭记录？未保存的录入照片也会一并删除（云端没有它们的备份）。口令、成员和设置保留，清空后可点「云恢复」重新下载。')) return
+          await clearWardrobe()
+          markCleared() // 恢复前暂停自动备份，免得把云端当删除同步
+          await load()
+          setCloudMsg('已清空本机衣柜，点「云恢复」重新下载')
+        }}
+        disabled={cloudBusy}
+      >
+        清空本机衣服和穿搭
+      </button>
       <label className="row">
         <input
           type="checkbox"

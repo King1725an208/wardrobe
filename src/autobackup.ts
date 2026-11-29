@@ -7,19 +7,32 @@ const DELAY_MS = 15_000
 const AT_KEY = 'autoBackupAt'
 const ERR_KEY = 'autoBackupErr'
 const DIRTY_KEY = 'autoBackupDirty' // 有改动还没备份（App 被关掉，下次打开补上）
+const CLEARED_KEY = 'wardrobeCleared' // 清空本机后待恢复：期间自动备份一律不跑，免得把云端当删除同步
+
+/** 清空本机衣柜后调用：暂停自动备份直到一次成功的云备份/云恢复 */
+export function markCleared(): void {
+  localStorage.setItem(CLEARED_KEY, '1')
+}
+
+/** 云恢复成功后调用：恢复自动备份 */
+export function clearCleared(): void {
+  localStorage.removeItem(CLEARED_KEY)
+}
 
 type Status = { at: number; error: string }
 const listeners = new Set<() => void>()
 const read = (): Status => ({ at: Number(localStorage.getItem(AT_KEY)) || 0, error: localStorage.getItem(ERR_KEY) ?? '' })
 let status = read()
 
-/** 记一次云备份结果（自动/手动都算），error 为空 = 成功 */
-export function markBackup(error = ''): void {
+/** 记一次云备份结果（自动/手动都算），error 为空 = 成功；
+ *  keepPause=true 用于清空前已起飞的自动备份：它落地时不得解除清空后的暂停 */
+export function markBackup(error = '', keepPause = false): void {
   if (error) localStorage.setItem(ERR_KEY, error)
   else {
     localStorage.setItem(AT_KEY, String(Date.now()))
     localStorage.removeItem(ERR_KEY)
     localStorage.removeItem(DIRTY_KEY)
+    if (!keepPause) localStorage.removeItem(CLEARED_KEY) // 一次成功备份说明云端已和本机对齐
   }
   status = read()
   listeners.forEach((l) => l())
@@ -48,10 +61,12 @@ async function run(): Promise<void> {
   const { items, outfits, settings } = useStore.getState()
   if (settings.autoBackup === false || !settings.doubaoApiKey) return // 没开或没口令：只在本机，不打扰
   if (!items.length && !outfits.length) return // 本机是空的不自动备份，免得把云端清空
+  if (localStorage.getItem(CLEARED_KEY)) return // 清空后还没恢复：任何保存都不是「删除云端」的意思
   running = true
   try {
     const r = await cloudBackup(items, outfits, settings, getBackupCode(), () => {}, { safeRemove: true })
-    markBackup(r.failed ? `${r.failed} 件没传上去（${r.error}）` : '')
+    // 备份飞行中可能发生了「清空本机」：此时即使成功也不能解除暂停
+    markBackup(r.failed ? `${r.failed} 件没传上去（${r.error}）` : '', localStorage.getItem(CLEARED_KEY) === '1')
   } catch (e) {
     markBackup(e instanceof Error ? e.message : '自动备份失败')
   } finally {

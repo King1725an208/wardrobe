@@ -43,7 +43,10 @@ export async function addItem(item: NewItem): Promise<WardrobeItem> {
 }
 
 export async function updateItem(item: WardrobeItem): Promise<void> {
-  await (await db()).put('items', item)
+  const d = await db()
+  // 已删的不回写：清空衣柜后在飞的批量补抠任务完成时也不能把衣服写回来
+  if (!(await d.get('items', item.id))) return
+  await d.put('items', item)
 }
 
 export async function deleteItem(id: string): Promise<void> {
@@ -190,4 +193,12 @@ export async function putBgTask(t: BgTask): Promise<void> {
 
 export async function deleteBgTask(itemId: string): Promise<void> {
   await (await db()).delete('bgTasks', itemId)
+}
+
+/** 清空本机衣服/穿搭/未完成的录入与后台任务（设置和口令保留），用于重新云恢复 */
+export async function clearWardrobe(): Promise<void> {
+  const d = await db()
+  for (const name of ['items', 'outfits', 'addQueue', 'bgTasks'] as const) {
+    await d.clear(name)
+  }
 }
