@@ -169,6 +169,7 @@ export default function Wardrobe({ onOpen }: { onOpen: (id: string) => void }) {
   const members = membersOf(settings)
   const memberId = currentMemberId(settings)
   const [moving, setMoving] = useState(false)
+  const [toolsOpen, setToolsOpen] = useState(false)
   const [moveIds, setMoveIds] = useState<string[]>([])
 
   const filtered = useMemo(() => {
@@ -306,20 +307,50 @@ export default function Wardrobe({ onOpen }: { onOpen: (id: string) => void }) {
         title={`${members.find((m) => m.id === memberId)?.name ?? '我'}的衣柜`}
         detail={`${filtered.length} 件`}
         actions={(
-        <div className="h1-btns">
+        <div className="tool-wrap">
           <button
-            className={rawOnly ? 'on' : ''}
-            onClick={() => { setRawOnly((v) => !v); setBgMsg(''); setDupIds(null); setDupMsg('') }}
+            className={toolsOpen || rawOnly || dupIds !== null || moving ? 'on' : ''}
+            onClick={() => setToolsOpen((v) => !v)}
           >
-            原图
+            工具 ▾
           </button>
-          <button className={dupIds ? 'on' : ''} disabled={dupProg !== null} onClick={runDedup}>
-            {dupProg ? `查重中 ${dupProg.done}/${dupProg.total}…` : '查重'}
-          </button>
-          {members.length > 1 && (
-            <button className={moving ? 'on' : ''} onClick={() => { setMoving((v) => !v); setMoveIds([]) }}>
-              移动
-            </button>
+          {toolsOpen && (
+            <>
+              <div className="tool-mask" onClick={() => setToolsOpen(false)} />
+              <div className="tool-menu">
+                {aiTodo.length > 0 && (
+                  <button onClick={() => { setToolsOpen(false); void batchIdentify() }}>
+                    ✨ 一键识图（{aiTodo.length} 件）
+                  </button>
+                )}
+                {!!settings.doubaoApiKey && aiRedo.length > 0 && (
+                  <button onClick={() => { setToolsOpen(false); void batchReidentify() }}>
+                    🔄 重新识图（{aiRedo.length} 件）
+                  </button>
+                )}
+                <button
+                  className={rawOnly ? 'on' : ''}
+                  onClick={() => { setToolsOpen(false); setRawOnly((v) => !v); setBgMsg(''); setDupIds(null); setDupMsg('') }}
+                >
+                  {rawOnly ? '✓ 原图' : '原图'}
+                </button>
+                <button
+                  className={dupIds ? 'on' : ''}
+                  disabled={dupProg !== null}
+                  onClick={() => { setToolsOpen(false); void runDedup() }}
+                >
+                  {dupProg ? `查重中 ${dupProg.done}/${dupProg.total}…` : dupIds ? '✓ 查重' : '查重'}
+                </button>
+                {members.length > 1 && (
+                  <button
+                    className={moving ? 'on' : ''}
+                    onClick={() => { setToolsOpen(false); setMoving((v) => !v); setMoveIds([]) }}
+                  >
+                    {moving ? '✓ 移动' : '移动'}
+                  </button>
+                )}
+              </div>
+            </>
           )}
         </div>
         )}
@@ -337,20 +368,8 @@ export default function Wardrobe({ onOpen }: { onOpen: (id: string) => void }) {
           </div>
         </div>
       )}
-      {(aiTodo.length > 0 || memberAiPending.length > 0 || (!!settings.doubaoApiKey && filtered.length > 0)) && (
+      {(memberAiPending.length > 0 || !!aiMsg) && (
         <div className="bg-banner">
-          <div className="ai-btns">
-            {aiTodo.length > 0 && (
-              <button className="primary" onClick={batchIdentify}>
-                ✨ 一键识图（{aiTodo.length} 件）
-              </button>
-            )}
-            {aiRedo.length > 0 && (
-              <button onClick={batchReidentify} title="重做 AI 识别，覆盖已有的分类/颜色等字段">
-                🔄 重新识图（{aiRedo.length} 件）
-              </button>
-            )}
-          </div>
           {memberAiPending.length > 0 && <p className="muted">识图中 {memberAiPending.length} 件…</p>}
           {aiMsg && <p className="muted">{aiMsg}</p>}
         </div>
