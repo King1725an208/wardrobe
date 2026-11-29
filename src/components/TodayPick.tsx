@@ -388,10 +388,19 @@ export default function TodayPick({
 
   const slotOnId = typeof editSlot === 'number' && openCat && isLayer(openCat) ? (layerIds(openCat)[editSlot] ?? null) : null
   const open = rows.find((r) => r.cat === openCat)
+  const memberIds = new Set(memberItems.map((item) => item.id))
+  // 子类格子只按当前成员的衣服分组；已选但移走的衣服不进子类、直接在下面候选里可取消
   const subs = open
-    ? SUBTYPES[open.cat]?.map((x) => ({ ...x, list: open.list.filter((i) => i.subtype === x.key) })).filter((x) => x.list.length > 0) ?? []
+    ? SUBTYPES[open.cat]?.map((x) => ({ ...x, list: open.list.filter((i) => i.subtype === x.key && memberIds.has(i.id)) })).filter((x) => x.list.length > 0) ?? []
     : []
-  const options = open ? (openSub ? open.list.filter((i) => i.subtype === openSub) : subs.length ? [] : open.list) : []
+  const subIds = new Set(subs.flatMap((x) => x.list.map((i) => i.id)))
+  const options = open
+    ? openSub
+      ? open.list.filter((i) => i.subtype === openSub && memberIds.has(i.id))
+      : subs.length
+        ? open.list.filter((i) => !subIds.has(i.id))
+        : open.list
+    : []
   // 叠穿选衣卡里「已穿、不能重复选」的候选：加一层=已穿的都不行；换某层=别的层已穿的不能再选
   const layerTaken = (it: WardrobeItem) => {
     if (!openCat || !isLayer(openCat) || editSlot === null) return false
@@ -431,7 +440,7 @@ export default function TodayPick({
               {(options.length > 0 || subs.length === 0) && (
                 <div className="pick-options">
                   {openSub && <button className="sub-back" onClick={() => setOpenSub(undefined)}>‹ {label(r.cat)}</button>}
-                  {(openSub ? options : open!.list).map((it) => (
+                  {options.map((it) => (
                     <PickOption
                       key={it.id}
                       item={it}
