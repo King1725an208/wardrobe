@@ -1,6 +1,9 @@
 export type Category =
   | 'top' | 'bottom' | 'dress' | 'outerwear' | 'shoes' | 'bag' | 'accessory'
 
+export interface Member { id: string; name: string }
+export const DEFAULT_MEMBER_ID = 'me'
+
 export const KEY_MASK = 'XXXXXXXXXXXXX'
 
 export const CATEGORIES: { key: Category; label: string }[] = [
@@ -125,6 +128,7 @@ export interface WardrobeItem {
   lastWornAt?: number
   wearCount: number
   manualWearLevel?: WearLevel
+  ownerId?: string
   // 预留云同步字段
   userId?: string
   syncedAt?: number
@@ -140,6 +144,7 @@ export interface OutfitRecord {
   note?: string // 感想/一句话
   weather?: string // 记录当天的天气快照（存时的天气，之后不变）
   createdAt: number
+  ownerId?: string
   userId?: string
   syncedAt?: number
 }
@@ -189,6 +194,8 @@ export interface BgTask {
 
 export interface Settings {
   theme?: Theme // 默认 forest
+  members?: Member[]
+  currentMember?: string
   doubaoApiKey?: string
   doubaoModel?: string // 默认 doubao-seed-2.1-pro（turbo 即将下线）
   aiProxyUrl?: string // 留空用默认代理

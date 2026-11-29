@@ -4,6 +4,8 @@ import { wearLevel } from '../frequency'
 import { removeBackground } from '../ai'
 import { findDuplicates } from '../dup'
 import { createPool } from '../pool'
+import { currentMemberId, membersOf, useMemberItems } from '../members'
+import MemberBar from '../components/MemberBar'
 import {
   CATEGORIES, MATERIALS, SEASONS, STANDARD_COLORS, STYLE_TAGS, SUBTYPES, WEAR_LEVELS,
   type Category, type WearLevel,
@@ -13,7 +15,19 @@ import type { WardrobeItem } from '../types'
 
 type TagKey = 'category' | 'season' | 'color' | 'style' | 'material' | 'wear'
 
-function Card({ item, onOpen }: { item: WardrobeItem; onOpen: (id: string) => void }) {
+function Card({
+  item,
+  onOpen,
+  moving,
+  selected,
+  onToggle,
+}: {
+  item: WardrobeItem
+  onOpen: (id: string) => void
+  moving: boolean
+  selected: boolean
+  onToggle: (id: string) => void
+}) {
   const url = useBlobUrl(item.photo)
   const { settings, update } = useStore()
   const bgPending = useStore((s) => s.bgPending.includes(item.id)) // 后台补抠中：显示角标，好了自动换白底图
@@ -40,7 +54,7 @@ function Card({ item, onOpen }: { item: WardrobeItem; onOpen: (id: string) => vo
   const choose = (p: Partial<WardrobeItem>) => () => { set(p); setOpen(null) }
 
   return (
-    <div className="card">
+    <div className={`card ${selected ? 'move-selected' : ''}`} data-item-id={item.id}>
       <button className="card-img" onClick={() => onOpen(item.id)}>
         {url ? <img src={url} alt="" /> : <div className="ph" />}
         {(bgPending || aiPending) && <span className="bg-pending">{bgPending ? '抠图中…' : '识图中…'}</span>}
@@ -119,12 +133,23 @@ function Card({ item, onOpen }: { item: WardrobeItem; onOpen: (id: string) => vo
           </div>
         )}
       </div>
+      {moving && (
+        <button
+          type="button"
+          className="card-select-overlay"
+          aria-label={selected ? '取消选择' : '选择衣服'}
+          onClick={() => onToggle(item.id)}
+        >
+          {selected && <span>✓</span>}
+        </button>
+      )}
     </div>
   )
 }
 
 export default function Wardrobe({ onOpen }: { onOpen: (id: string) => void }) {
-  const { items, settings, update, aiPending, enqueueAi } = useStore()
+  const { settings, update, aiPending, enqueueAi } = useStore()
+  const items = useMemberItems()
   const bgPending = useStore((s) => s.bgPending) // 去背景任务在飞的衣服：识图任务与之互斥，计数里排除
   const [cat, setCat] = useState<Category | 'all'>('all')
   const [sub, setSub] = useState<string>('all')
@@ -140,6 +165,11 @@ export default function Wardrobe({ onOpen }: { onOpen: (id: string) => void }) {
   const [dupProg, setDupProg] = useState<{ done: number; total: number } | null>(null)
   const [dupMsg, setDupMsg] = useState('')
   const [aiMsg, setAiMsg] = useState('')
+  const memberAiPending = aiPending.filter((id) => items.some((i) => i.id === id))
+  const members = membersOf(settings)
+  const memberId = currentMemberId(settings)
+  const [moving, setMoving] = useState(false)
+  const [moveIds, setMoveIds] = useState<string[]>([])
 
   const filtered = useMemo(() => {
     // 查重结果视图：只按组序显示这些件，忽略其他筛选
@@ -261,10 +291,21 @@ export default function Wardrobe({ onOpen }: { onOpen: (id: string) => void }) {
     }
   }
 
+  const moveItems = async (ownerId: string) => {
+    for (const id of moveIds) {
+      const latest = useStore.getState().items.find((item) => item.id === id)
+      if (latest) await update({ ...latest, ownerId })
+    }
+    setMoving(false)
+    setMoveIds([])
+  }
+
   return (
     <div className="page">
-      <div className="h1-row">
-        <h1>我的衣柜 <span className="muted">{filtered.length} 件</span></h1>
+      <MemberBar
+        title={`${members.find((m) => m.id === memberId)?.name ?? '我'}的衣柜`}
+        detail={`${filtered.length} 件`}
+        actions={(
         <div className="h1-btns">
           <button
             className={rawOnly ? 'on' : ''}
@@ -275,9 +316,28 @@ export default function Wardrobe({ onOpen }: { onOpen: (id: string) => void }) {
           <button className={dupIds ? 'on' : ''} disabled={dupProg !== null} onClick={runDedup}>
             {dupProg ? `查重中 ${dupProg.done}/${dupProg.total}…` : '查重'}
           </button>
+          {members.length > 1 && (
+            <button className={moving ? 'on' : ''} onClick={() => { setMoving((v) => !v); setMoveIds([]) }}>
+              移动
+            </button>
+          )}
         </div>
-      </div>
-      {(aiTodo.length > 0 || aiPending.length > 0 || (!!settings.doubaoApiKey && filtered.length > 0)) && (
+        )}
+      />
+      {moving && (
+        <div className="bg-banner move-banner">
+          <p className="muted">已选 {moveIds.length} 件</p>
+          <div className="h1-btns">
+            {members.filter((m) => m.id !== memberId).map((m) => (
+              <button key={m.id} disabled={!moveIds.length} onClick={() => void moveItems(m.id)}>
+                移到 {m.name}
+              </button>
+            ))}
+            <button onClick={() => { setMoving(false); setMoveIds([]) }}>取消</button>
+          </div>
+        </div>
+      )}
+      {(aiTodo.length > 0 || memberAiPending.length > 0 || (!!settings.doubaoApiKey && filtered.length > 0)) && (
         <div className="bg-banner">
           <div className="ai-btns">
             {aiTodo.length > 0 && (
@@ -291,7 +351,7 @@ export default function Wardrobe({ onOpen }: { onOpen: (id: string) => void }) {
               </button>
             )}
           </div>
-          {aiPending.length > 0 && <p className="muted">识图中 {aiPending.length} 件…</p>}
+          {memberAiPending.length > 0 && <p className="muted">识图中 {memberAiPending.length} 件…</p>}
           {aiMsg && <p className="muted">{aiMsg}</p>}
         </div>
       )}
@@ -358,7 +418,14 @@ export default function Wardrobe({ onOpen }: { onOpen: (id: string) => void }) {
       ) : (
         <div className="grid">
           {filtered.map((i) => (
-            <Card key={i.id} item={i} onOpen={onOpen} />
+            <Card
+              key={i.id}
+              item={i}
+              onOpen={onOpen}
+              moving={moving}
+              selected={moveIds.includes(i.id)}
+              onToggle={(id) => setMoveIds((ids) => ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id])}
+            />
           ))}
         </div>
       )}

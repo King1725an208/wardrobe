@@ -4,6 +4,7 @@ import { identifyClothing, removeBackground } from '../ai'
 import { hasPlainBackground } from '../image'
 import { DUP_THRESHOLD, hashDistance, itemHashes, minHashDistance, photoHash } from '../dup'
 import { useStore } from '../store'
+import { currentMemberId, ownerOf, useMemberItems } from '../members'
 import { useBlobUrl } from '../useBlobUrl'
 import ItemForm from '../components/ItemForm'
 import { applyGuess, draftToFields, emptyDraft } from '../draft'
@@ -30,7 +31,7 @@ function Thumb({ e, on, onClick }: { e: AddEntry; on: boolean; onClick: () => vo
 
 /** 录入查重警示：撞图时暂停 AI，确认「不是重复」才继续识别，也可直接移除这张 */
 function DupHint({ e, onContinue, onRemove }: { e: AddEntry; onContinue: () => void; onRemove: () => void }) {
-  const item = useStore((s) => s.items.find((i) => i.id === e.dupOf))
+  const item = useMemberItems().find((i) => i.id === e.dupOf)
   const url = useBlobUrl(item?.photo)
   return (
     <div className="dup-hint">
@@ -131,7 +132,9 @@ export default function AddItem({ onDone }: { onDone: () => void }) {
   const checkDup = async (e: AddEntry): Promise<boolean> => {
     try {
       const h = await photoHash(e.key, e.photo)
-      for (const it of useStore.getState().items) {
+      const state = useStore.getState()
+      const currentId = currentMemberId(state.settings)
+      for (const it of state.items.filter((item) => ownerOf(item) === currentId)) {
         // 衣柜件比主图+原图全部指纹：它存的可能只是 AI 白底图，单比主图对不上手里的原图
         if (minHashDistance([h], await itemHashes(it)) <= DUP_THRESHOLD) {
           patch(e.key, { dupOf: it.id })

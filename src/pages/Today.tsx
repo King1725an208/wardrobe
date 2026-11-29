@@ -8,9 +8,12 @@ import { localDate } from '../date'
 import { getDayInfo, getWeather, type DayInfo, type Weather } from '../weather'
 import WeatherCard from '../components/WeatherCard'
 import TodayPick from '../components/TodayPick'
+import MemberBar from '../components/MemberBar'
+import { currentMemberId, membersOf, useMemberOutfits } from '../members'
 import type { RecCtx } from '../recommend'
 
 const today = () => localDate()
+const now = () => Date.now()
 
 const BREAKDOWN_ORDER: Category[] = [
   'outerwear',
@@ -49,7 +52,7 @@ function OutfitCard({
   editor?: ReactNode
 }) {
   const url = useBlobUrl(rec.photo)
-  const { items } = useStore()
+  const items = useStore((s) => s.items)
   const [open, setOpen] = useState(false)
   const worn = BREAKDOWN_ORDER.map((cat) => ({
     cat,
@@ -92,9 +95,12 @@ function OutfitCard({
 }
 
 export default function Today() {
-  const { outfits, settings, saveOutfit, load } = useStore()
+  const { settings, saveOutfit, load } = useStore()
+  const outfits = useMemberOutfits()
+  const memberId = currentMemberId(settings)
   const existing = outfits.find((o) => o.date === today())
-  const [editingId, setEditingId] = useState<string | null>(null)
+  const [editing, setEditing] = useState<{ memberId: string; id: string } | null>(null)
+  const editingId = editing?.memberId === memberId ? editing.id : null
   const [weather, setWeather] = useState<Weather | null | undefined>()
   const [day, setDay] = useState<DayInfo | undefined>()
   useEffect(() => {
@@ -112,9 +118,10 @@ export default function Today() {
       photo,
       itemIds: ids,
       note: note || undefined,
+      ownerId: existing?.ownerId ?? memberId,
       // 天气在第一次保存时快照下来，之后改衣服/照片/感想不会被当天的新天气覆盖
       weather: existing?.weather ?? (weather ? `${weather.temp}° ${weather.text} · ${weather.min}~${weather.max}°C${weather.rainy ? ' · 有雨' : ''}${weather.windy ? ' · 风大' : ''}` : undefined),
-      createdAt: existing?.createdAt ?? Date.now(),
+      createdAt: existing?.createdAt ?? now(),
     }
     await saveOutfit(rec)
     await unmarkWorn(date, (existing?.itemIds ?? []).filter((id) => !ids.includes(id)))
@@ -131,14 +138,18 @@ export default function Today() {
       document.querySelector('.rec')?.scrollIntoView({ behavior: 'smooth' })
       return
     }
-    setEditingId((id) => id === rec.id ? null : rec.id)
+    setEditing((current) =>
+      current?.memberId === memberId && current.id === rec.id
+        ? null
+        : { memberId, id: rec.id },
+    )
   }
 
   return (
     <div className="page">
-      <h1>今日穿搭 <span className="muted">{date}</span></h1>
+      <MemberBar title={`${membersOf(settings).find((m) => m.id === memberId)?.name ?? '我'} · 今日穿搭`} detail={date} />
       <WeatherCard weather={weather} day={day} />
-      <TodayPick ctx={ctx} existing={existing} onSave={save} />
+      <TodayPick key={memberId} ctx={ctx} existing={existing} onSave={save} />
 
       <h2>历史记录</h2>
       {outfits.map((o) => (
@@ -150,12 +161,12 @@ export default function Today() {
           onEdit={() => editRecord(o)}
           editor={editingId === o.id ? (
             <TodayPick
-              key={o.id}
+              key={`${memberId}-${o.id}`}
               mode="edit"
               ctx={{ date: o.date, weather: undefined, day: undefined, outfits, settings }}
               existing={o}
               onSave={saveFor(o)}
-              onClose={() => setEditingId(null)}
+              onClose={() => setEditing(null)}
             />
           ) : undefined}
         />
