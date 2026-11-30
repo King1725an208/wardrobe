@@ -116,13 +116,15 @@ try {
       ctx.fillRect(48, 24, 104, 152)
       canvas.toBlob(resolve, 'image/png')
     })
-    const [damagedA, damagedB, damagedNoOriginal, originalA, originalB, originalPlain] = await Promise.all([
+    const [damagedA, damagedB, damagedNoOriginal, originalA, originalB, originalPlain, damagedEdit, originalEdit] = await Promise.all([
       makePhoto('#f4f0f1', '#efcbd2'),
       makePhoto('#f3f1ef', '#d9d9df'),
       makePhoto('#f4f0f1', '#e5d7cf'),
       makePhoto('#485f78', '#d85c79'),
       makePhoto('#425f52', '#4772bd'),
       makePhoto('#ffffff', '#333333'),
+      makePhoto('#f2ede8', '#cbc2b4'),
+      makePhoto('#514c69', '#e1a64e'),
     ])
     const now = Date.now()
     const base = {
@@ -138,6 +140,7 @@ try {
       { ...base, id: 'recut-b', photo: damagedB, originalPhoto: originalB, createdAt: now + 1 },
       { ...base, id: 'recut-no-original', photo: damagedNoOriginal, createdAt: now + 2 },
       { ...base, id: 'recut-plain', photo: damagedA, originalPhoto: originalPlain, createdAt: now + 3 },
+      { ...base, id: 'recut-edit', photo: damagedEdit, originalPhoto: originalEdit, createdAt: now + 4 },
     ]
     const db = await new Promise((resolve, reject) => {
       const request = indexedDB.open('wardrobe')
@@ -322,31 +325,31 @@ try {
 
   const generationBeforeEdit = genCalls
   const beforeEdit = await readState()
-  const oldEditPhoto = beforeEdit.items.find((item) => item.id === 'recut-a')?.photoHash
+  const oldEditPhoto = beforeEdit.items.find((item) => item.id === 'recut-edit')?.photoHash
   genDelay = 2500
   await page.click('.tool-wrap > button')
   await page.waitForSelector('.tool-menu')
   await page.click('xpath/.//div[contains(@class, "tool-menu")]//button[contains(., "重新抠图")]')
-  await page.click('.card[data-item-id="recut-a"] .card-select-overlay')
+  await page.click('.card[data-item-id="recut-edit"] .card-select-overlay')
   await page.waitForFunction(() => document.querySelector('.recut-banner')?.innerText.includes('已选 1 件'))
   await page.click('.recut-banner button:first-child')
   await waitFor(() => genCalls === generationBeforeEdit + 1, '编辑测试的抠图请求开始')
-  await page.click('.card[data-item-id="recut-a"] .card-img')
+  await page.click('.card[data-item-id="recut-edit"] .card-img')
   await page.waitForSelector('xpath/.//button[contains(., "保存修改")]')
   await waitFor(async () => {
     const state = await readState()
-    return state.items.find((item) => item.id === 'recut-a')?.photoHash !== oldEditPhoto
+    return state.items.find((item) => item.id === 'recut-edit')?.photoHash !== oldEditPhoto
   }, '详情页打开期间抠图完成')
-  const editCutout = (await readState()).items.find((item) => item.id === 'recut-a')?.photoHash
+  const editCutout = (await readState()).items.find((item) => item.id === 'recut-edit')?.photoHash
   check('详情编辑页打开期间后台完成并替换主图', !!editCutout && editCutout !== oldEditPhoto)
 
   const noteInput = 'xpath/.//label[contains(., "备注")]/following-sibling::input[1]'
   await page.click(noteInput)
   await page.type(noteInput, '重抠后补充备注')
   await page.click('xpath/.//button[contains(., "保存修改")]')
-  await page.waitForSelector('.card[data-item-id="recut-a"]')
+  await page.waitForSelector('.card[data-item-id="recut-edit"]')
   const afterEdit = await readState()
-  const editedItem = afterEdit.items.find((item) => item.id === 'recut-a')
+  const editedItem = afterEdit.items.find((item) => item.id === 'recut-edit')
   check('保存备注后保留后台生成的新主图', editedItem?.photoHash === editCutout)
   check('详情编辑保存备注成功', editedItem?.note === '重抠后补充备注')
   check('详情编辑期间的后台任务已清空', afterEdit.tasks === 0)
