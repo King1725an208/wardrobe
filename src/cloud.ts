@@ -122,11 +122,19 @@ export type BackupResult = {
 }
 
 const MEMBER_PREFIX = 'm_'
-/** 成员分桶：都在同一个取件码目录里，非默认成员的条目 key 加前缀（兼容网关的取件码格式与旧备份） */
-const keyOf = (memberId: string, key: string): string => (memberId === DEFAULT_MEMBER_ID ? key : `${MEMBER_PREFIX}${memberId}__${key}`)
-/** 远端条目是否属于这个成员的桶：默认成员=无前缀条目（旧备份都在这），其他成员=带自己前缀的 */
+// 成员分桶：都在同一个取件码目录里，非默认成员的条目 key 加前缀。
+// 分隔符只能用单个下划线：云端按 '__' 切分「条目id__hash」，前缀里再出现 '__' 会把 hash 切错导致备份失败；
+// id 部分（m_+成员id+_+条目id）最长约 54 字符，仍在服务端 64 字符上限内。
+const keyOf = (memberId: string, key: string): string => (memberId === DEFAULT_MEMBER_ID ? key : `${MEMBER_PREFIX}${memberId}_${key}`)
+/** 远端条目是否属于这个成员的桶：默认成员=无前缀条目（旧备份都在这），其他成员=带自己前缀的。
+ *  新前缀是 `m_<id>_`，旧版（未上线过数据）是 `m_<id>__`，两者都以 `m_<id>_` 开头，天然兼容。 */
 const inScope = (memberId: string, key: string): boolean =>
-  memberId === DEFAULT_MEMBER_ID ? !key.startsWith(MEMBER_PREFIX) : key.startsWith(`${MEMBER_PREFIX}${memberId}__`)
+  memberId === DEFAULT_MEMBER_ID ? !key.startsWith(MEMBER_PREFIX) : key.startsWith(`${MEMBER_PREFIX}${memberId}_`)
+/** 从远端 key 还原本机条目 id（衣服=UUID、穿搭=outfit_<id>）：去掉成员前缀及其后的下划线分隔符 */
+const bareIdOf = (memberId: string, remoteId: string): string =>
+  memberId === DEFAULT_MEMBER_ID || !remoteId.startsWith(`${MEMBER_PREFIX}${memberId}`)
+    ? remoteId
+    : remoteId.slice(`${MEMBER_PREFIX}${memberId}`.length).replace(/^_+/, '')
 
 /** 本机记住每件「上次备份的 hash + 修订号」，内容没变的整件跳过序列化和上传 */
 type HashMap = Record<string, { h: string; r: number }>
@@ -254,7 +262,7 @@ export async function cloudPeek(s: Settings, code: string, memberId: string, loc
   const entries = remote.items.filter((r) => !r.id.startsWith('meta_') && inScope(memberId, r.id))
   let synced = 0
   for (const r of entries) {
-    const bareId = r.id.startsWith(MEMBER_PREFIX) ? r.id.slice(r.id.indexOf('__') + 2) : r.id
+    const bareId = bareIdOf(memberId, r.id)
     if (localKeys.has(bareId) && cached[r.id]?.h === r.hash) synced++
   }
   return { remote: entries.length, synced }
@@ -287,7 +295,7 @@ export async function cloudRestore(
   const handle = async (r: { id: string; hash: string }, isMeta = false) => {
     try {
       // 本机已有同 hash 的记录：跳过下载（衣服被本机删过的不跳，让它完整回来）
-      const bareId = r.id.startsWith(MEMBER_PREFIX) ? r.id.slice(r.id.indexOf('__') + 2) : r.id
+      const bareId = bareIdOf(memberId, r.id)
       if (!isMeta && localKeys.has(bareId) && cached[r.id]?.h === r.hash) {
         done++
         onProgress(done, total, '正在恢复…')
