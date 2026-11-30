@@ -320,7 +320,7 @@ export default function SettingsPage() {
         </button>
       )}
       <p className="muted">走内置火山网关时填函数里设的口令（APP_TOKEN），AI 和云备份共用；自建直连中转时填方舟 API Key。</p>
-      <p className="muted">识图模型：seed-2.1-lite（识别失败自动用 Pro 兜底）；去背景：seedream-5.0-flash。</p>
+      <p className="muted">识图模型：seed-2.1-lite（结果不合格时用 deepseek-v4.1-flash 重试一次）；去背景：seedream-5.0-flash。</p>
       <label className="row">
         <input type="checkbox" checked={removeBg} onChange={(e) => setRemoveBg(e.target.checked)} />
         录入时自动去背景（Seedream，每张约 1 分钟；失败用原图）
