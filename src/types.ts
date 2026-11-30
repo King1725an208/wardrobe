@@ -125,6 +125,7 @@ export interface WardrobeItem {
   size?: string
   note?: string
   createdAt: number
+  updatedAt?: number // 内容最后修改时间，云备份增量跳过用（旧数据用 createdAt 兜底）
   lastWornAt?: number
   wearCount: number
   manualWearLevel?: WearLevel
@@ -144,6 +145,7 @@ export interface OutfitRecord {
   note?: string // 感想/一句话
   weather?: string // 记录当天的天气快照（存时的天气，之后不变）
   createdAt: number
+  updatedAt?: number // 同上，增量备份跳过用
   ownerId?: string
   userId?: string
   syncedAt?: number

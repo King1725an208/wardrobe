@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import { useStore } from './store'
 import { cloudBackup, getBackupCode } from './cloud'
+import { currentMemberId, ownerOf } from './members'
 
 /** 改动后等一会儿再备份，连续录多件只传一次 */
 const DELAY_MS = 15_000
@@ -64,7 +65,12 @@ async function run(): Promise<void> {
   if (localStorage.getItem(CLEARED_KEY)) return // 清空后还没恢复：任何保存都不是「删除云端」的意思
   running = true
   try {
-    const r = await cloudBackup(items, outfits, settings, getBackupCode(), () => {}, { safeRemove: true })
+    // 只自动备份当前成员的衣柜（成员分桶，互不干扰）
+    const mid = currentMemberId(settings)
+    const mItems = items.filter((i) => ownerOf(i) === mid)
+    const mOutfits = outfits.filter((o) => ownerOf(o) === mid)
+    if (!mItems.length && !mOutfits.length) return
+    const r = await cloudBackup(mItems, mOutfits, settings, getBackupCode(), mid, () => {}, { safeRemove: true })
     // 备份飞行中可能发生了「清空本机」：此时即使成功也不能解除暂停
     markBackup(r.failed ? `${r.failed} 件没传上去（${r.error}）` : '', localStorage.getItem(CLEARED_KEY) === '1')
   } catch (e) {

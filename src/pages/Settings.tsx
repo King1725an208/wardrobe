@@ -6,7 +6,7 @@ import type { Member } from '../types'
 import { DEFAULT_AI_PROXY } from '../ai'
 import { exportItemsJson, parseItemsJson } from '../backup'
 import { bulkPutItems, clearWardrobe, saveOutfit } from '../db'
-import { cloudBackup, cloudRestore, getBackupCode, setBackupCode } from '../cloud'
+import { cloudBackup, cloudRestore, dropHashCache, getBackupCode, setBackupCode } from '../cloud'
 import { clearCleared, ensurePersisted, markBackup, markCleared, useBackupStatus } from '../autobackup'
 import { localDate } from '../date'
 import { avatarOf, currentMemberId, memberColor, membersOf, ownerOf } from '../members'
@@ -58,8 +58,12 @@ export default function SettingsPage() {
     try {
       const c = setBackupCode(code)
       setCode(c)
-      const r = await cloudBackup(items, outfits, settings, c, (d, t, label) => setCloudMsg(`${label} ${d}/${t}`))
-      const summary = `衣服 ${r.items} 件、穿搭 ${r.outfits} 条；上传 ${r.uploaded} 件，未改动跳过 ${r.skipped} 件${r.removed ? `，云端删除 ${r.removed} 件` : ''}。取件码：${c}`
+      const mid = currentMemberId(settings)
+      const mItems = items.filter((i) => ownerOf(i) === mid)
+      const mOutfits = outfits.filter((o) => ownerOf(o) === mid)
+      const mName = members.find((m) => m.id === mid)?.name ?? '我'
+      const r = await cloudBackup(mItems, mOutfits, settings, c, mid, (d, t, label) => setCloudMsg(`${label} ${d}/${t}`))
+      const summary = `${mName}的衣服 ${r.items} 件、穿搭 ${r.outfits} 条；上传 ${r.uploaded} 件，未改动跳过 ${r.skipped} 件${r.removed ? `，云端删除 ${r.removed} 件` : ''}。取件码：${c}`
       markBackup(r.failed ? `${r.failed} 件没传上去（${r.error}）` : '')
       setCloudMsg(
         r.failed
@@ -79,12 +83,19 @@ export default function SettingsPage() {
     try {
       const c = setBackupCode(code)
       setCode(c)
+      const mid = currentMemberId(settings)
+      const localKeys = new Set([
+        ...items.map((i) => i.id),
+        ...outfits.map((o) => `outfit_${o.id}`),
+      ])
       const existing = new Set(items.map((i) => i.id))
       let added = 0
       let membersFromBackup: Member[] | undefined
       const r = await cloudRestore(
         settings,
         c,
+        mid,
+        localKeys,
         async (it) => {
           if (!existing.has(it.id)) added++
           await bulkPutItems([it])
@@ -348,6 +359,7 @@ export default function SettingsPage() {
         onClick={async () => {
           if (!window.confirm('清空本机所有衣服和穿搭记录？未保存的录入照片也会一并删除（云端没有它们的备份）。口令、成员和设置保留，清空后可点「云恢复」重新下载。')) return
           await clearWardrobe()
+          dropHashCache() // 增量缓存一并清掉，恢复后要重新比对
           markCleared() // 恢复前暂停自动备份，免得把云端当删除同步
           await load()
           setCloudMsg('已清空本机衣柜，点「云恢复」重新下载')
