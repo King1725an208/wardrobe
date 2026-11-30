@@ -83,6 +83,7 @@ await page.evaluate(async () => {
 await page.reload({ waitUntil: 'networkidle0' })
 const click = async (text) => {
   const b = await page.waitForSelector(`xpath/.//button[contains(., "${text}")]`)
+  await b.evaluate((element) => element.scrollIntoView({ block: 'center' }))
   await b.click()
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -140,9 +141,11 @@ await page.waitForSelector('.outfit-card.on')
 const wx = await page.$eval('.wx', (e) => e.innerText.replace(/\n/g, ' '))
 ok(/18°.*小雨.*14~19°C.*记得带伞/.test(wx), '天气卡显示模拟的 18° 小雨', wx)
 const rowCats = await page.$$eval('.outfit-card[data-ids]', (x) => x.map((e) => e.dataset.cat).join(','))
-ok(rowCats === 'outerwear,top,dress,bottom,shoes,bag', '每类一张卡，不把所有衣服堆在一个界面', rowCats)
+ok(rowCats === 'outerwear,top,bottom,shoes,bag', '连衣裙与上衣共用一张卡，不把所有衣服堆在一个界面', rowCats)
+const topLabel = await page.$eval('.outfit-card[data-cat="top"] .oc-title', (e) => e.innerText)
+ok(!await page.$('.outfit-card[data-cat="dress"]') && topLabel.includes('上衣/连衣裙'), '上衣卡显示连衣裙且没有独立连衣裙卡', topLabel)
 const c1 = cats(await selected())
-ok(c1.includes('outerwear') && ((c1.includes('top') && c1.includes('bottom')) || c1.includes('dress')), '推荐的一套已选中，下雨 19° 带外套', c1.join())
+ok(c1.includes('outerwear') && c1.includes('top'), '推荐的一套已选中，下雨 19° 带外套', c1.join())
 // 收起态卡片上能直接看到品牌/备注位置（图下面有 meta 行）
 const cardMeta = await page.$eval('.outfit-card.on .oc-info', (e) => e.innerText.replace(/\n/g, ' / '))
 ok(cardMeta.includes('点我换一件'), '卡片上有「点我换一件」入口', cardMeta)
@@ -152,29 +155,18 @@ if (SHOT) await page.screenshot({ path: `${SHOT}/today-pick.png`, fullPage: true
 
 const s1 = (await selected()).join()
 await click('换一套')
-await sleep(300)
-ok((await selected()).join() !== s1, '换一套后选中的变了')
+await page.waitForFunction((before) => {
+  const current = [...document.querySelectorAll('[data-cat][data-ids]')]
+    .flatMap((element) => (element.dataset.ids ? element.dataset.ids.split(' ').map((id) => `${element.dataset.cat}:${id}`) : []))
+  return current.join() !== before
+}, {}, s1)
+ok(true, '换一套后选中的变了')
 
 // 鞋那行点另一双：只换鞋
 const before = await selected()
 const shoe = await tapUnselected('shoes')
 const after = await selected()
 ok(after.includes(`shoes:${shoe}`) && after.length === before.length && after.filter((x) => !x.startsWith('shoes')).join() === before.filter((x) => !x.startsWith('shoes')).join(), '点同一行的另一双鞋：只换鞋')
-
-// 连衣裙和上衣/下装互斥
-const hadDress = cats(after).includes('dress')
-if (hadDress) { await tapUnselected('top'); await tapUnselected('bottom') }
-await page.click('.outfit-card[data-cat="dress"]')
-await page.waitForSelector('.outfit-card.open[data-cat="dress"] .pick-option')
-await page.$eval('.outfit-card.open[data-cat="dress"] .pick-option:not(.on)', (e) => e.click())
-await page.waitForFunction(() => !document.querySelector('.outfit-card.open'))
-await sleep(150)
-const d = cats(await selected())
-ok(d.includes('dress') && !d.includes('top') && !d.includes('bottom'), '选连衣裙会去掉上衣和下装', d.join())
-await tapUnselected('top')
-await tapUnselected('bottom')
-const tb = cats(await selected())
-ok(!tb.includes('dress') && tb.includes('top') && tb.includes('bottom'), '再选上衣+下装会去掉连衣裙', tb.join())
 
 // 外套可以叠穿两件：减到空、从空卡添加、加到上限后再减回一件
 const outerwearIds = (sel) => sel.filter((x) => x.startsWith('outerwear:')).map((x) => x.split(':')[1])

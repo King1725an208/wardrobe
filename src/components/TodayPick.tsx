@@ -8,8 +8,10 @@ import { useMemberItems } from '../members'
 import type { Category, OutfitRecord, WardrobeItem } from '../types'
 import { compose, missingHint, rank, reasonsFor, recIds, SLOT_ORDER, type Rec, type RecCtx, type Slot } from '../recommend'
 
-const ROWS: Category[] = ['outerwear', 'top', 'dress', 'bottom', 'shoes', 'bag', 'accessory']
+const ROWS: Category[] = ['outerwear', 'top', 'bottom', 'shoes', 'bag', 'accessory']
 const label = (c: Category) => CATEGORIES.find((x) => x.key === c)?.label ?? c
+const groupOf = (c: Category): Category => (c === 'dress' ? 'top' : c)
+const rowLabel = (c: Category, hasDress: boolean) => (c === 'top' && hasDress ? '上衣/连衣裙' : label(c))
 const LAYER_MAX: Partial<Record<Category, number>> = { top: 4, outerwear: 2 } // 上衣最多叠 4 件，外套最多 2 件
 const isLayer = (cat: Category) => LAYER_MAX[cat] !== undefined
 
@@ -35,6 +37,7 @@ function PickCard({
   selIds,
   onAdd,
   onRemove,
+  rowLabelText,
   canAdd = true,
   canRemove = true,
 }: {
@@ -46,6 +49,7 @@ function PickCard({
   selIds: string[]
   onAdd?: () => void
   onRemove?: () => void
+  rowLabelText: string
   canAdd?: boolean
   canRemove?: boolean
 }) {
@@ -57,6 +61,7 @@ function PickCard({
       className={`outfit-card ${on ? 'on' : ''}`}
       data-cat={cat}
       data-ids={selIds.join(' ')}
+      aria-label={first ? `${rowLabelText} · ${multi ? `${items.length} 件叠穿` : metaOf(first) || '未命名'}` : `选${rowLabelText}`}
       role="button"
       tabIndex={0}
       onClick={onOpen}
@@ -79,18 +84,18 @@ function PickCard({
             <span className="oc-img">{url && <img src={url} alt="" />}</span>
           )}
           <span className="oc-info">
-            <span className="oc-title">{label(cat)} · {multi ? `${items.length} 件叠穿` : metaOf(first) || '未命名'}</span>
+            <span className="oc-title">{rowLabelText} · {multi ? `${items.length} 件叠穿` : metaOf(first) || '未命名'}</span>
             {!multi && first.note && <span className="oc-note">备注：{first.note}</span>}
             <span className="oc-sub">点我换一件 ›</span>
           </span>
-          {isLayer(cat) && onAdd && onRemove && (
+          {isLayer(groupOf(cat)) && onAdd && onRemove && (
             <span className="oc-ctl">
               <button
                 type="button"
                 className="oc-step"
                 data-act="add"
                 disabled={!canAdd}
-                title={`加一件${label(cat)}`}
+                title={`加一件${rowLabelText}`}
                 onClick={(e) => {
                   e.stopPropagation()
                   onAdd()
@@ -104,7 +109,7 @@ function PickCard({
                 className="oc-step"
                 data-act="remove"
                 disabled={!canRemove}
-                title={`减一件${label(cat)}`}
+                title={`减一件${rowLabelText}`}
                 onClick={(e) => {
                   e.stopPropagation()
                   onRemove()
@@ -117,7 +122,7 @@ function PickCard({
           )}
         </>
       ) : (
-        <span className="oc-empty">＋ 选{label(cat)}{count ? `（已选 ${count} 件）` : ''}</span>
+        <span className="oc-empty">＋ 选{rowLabelText}{count ? `（已选 ${count} 件）` : ''}</span>
       )}
     </div>
   )
@@ -149,7 +154,7 @@ function SubThumb({ item }: { item: WardrobeItem }) {
 }
 
 /** 叠穿：一层一张小卡，可单独换/减，末尾一张 ＋ 空卡 */
-function LayerSlotCard({ item, cat, onOpen, onRemove }: { item: WardrobeItem; cat: Category; onOpen: () => void; onRemove: () => void }) {
+function LayerSlotCard({ item, cat, rowLabelText, onOpen, onRemove }: { item: WardrobeItem; cat: Category; rowLabelText: string; onOpen: () => void; onRemove: () => void }) {
   const url = useBlobUrl(item.photo)
   return (
     <div
@@ -170,7 +175,7 @@ function LayerSlotCard({ item, cat, onOpen, onRemove }: { item: WardrobeItem; ca
         <b>{metaOf(item) || '未命名'}</b>
         {item.note && <span className="ts-note">{item.note}</span>}
       </span>
-      <button type="button" className="ts-rm" aria-label={`减一件${label(cat)}`} onClick={(e) => { e.stopPropagation(); onRemove() }} onKeyDown={(e) => e.stopPropagation()}>
+      <button type="button" className="ts-rm" aria-label={`减一件${rowLabelText}`} onClick={(e) => { e.stopPropagation(); onRemove() }} onKeyDown={(e) => e.stopPropagation()}>
         －
       </button>
     </div>
@@ -180,6 +185,7 @@ function LayerSlotCard({ item, cat, onOpen, onRemove }: { item: WardrobeItem; ca
 function LayerSlots({
   cat,
   layers,
+  rowLabelText,
   canAdd,
   onOpenSlot,
   onRemoveSlot,
@@ -187,6 +193,7 @@ function LayerSlots({
 }: {
   cat: Category
   layers: WardrobeItem[]
+  rowLabelText: string
   canAdd: boolean
   onOpenSlot: (i: number) => void
   onRemoveSlot: (i: number) => void
@@ -195,11 +202,11 @@ function LayerSlots({
   return (
     <div className="top-slots" data-cat={cat} data-ids={layers.map((t) => t.id).join(' ')}>
       {layers.map((it, i) => (
-        <LayerSlotCard key={it.id} item={it} cat={cat} onOpen={() => onOpenSlot(i)} onRemove={() => onRemoveSlot(i)} />
+        <LayerSlotCard key={it.id} item={it} cat={cat} rowLabelText={rowLabelText} onOpen={() => onOpenSlot(i)} onRemove={() => onRemoveSlot(i)} />
       ))}
       <button type="button" className="top-slot add" disabled={!canAdd} onClick={onAdd}>
         <span className="ts-img"><span className="ts-plus">＋</span></span>
-        <span className="ts-meta"><span className="ts-empty">选{label(cat)}</span></span>
+        <span className="ts-meta"><span className="ts-empty">选{rowLabelText}</span></span>
       </button>
     </div>
   )
@@ -209,13 +216,9 @@ function LayerSlots({
 function toggle(ids: string[], it: WardrobeItem, items: WardrobeItem[]): string[] {
   if (ids.includes(it.id)) return ids.filter((x) => x !== it.id)
   if (it.category === 'accessory') return [...ids, it.id]
-  if (it.category === 'top') {
-    // 上衣可叠穿多件，但连衣裙互斥
-    return [...ids.filter((x) => items.find((i) => i.id === x)?.category !== 'dress'), it.id]
-  }
-  const clash: Category[] =
-    it.category === 'dress' ? ['dress', 'top', 'bottom'] : it.category === 'bottom' ? ['bottom', 'dress'] : [it.category]
-  return [...ids.filter((x) => !clash.includes(items.find((i) => i.id === x)?.category as Category)), it.id]
+  if (it.category === 'top') return [...ids, it.id]
+  if (it.category === 'dress') return [...ids.filter((x) => items.find((i) => i.id === x)?.category !== 'bottom'), it.id]
+  return [...ids.filter((x) => items.find((i) => i.id === x)?.category !== it.category), it.id]
 }
 
 export default function TodayPick({
@@ -265,12 +268,17 @@ export default function TodayPick({
   const rows = useMemo(
     () =>
       ROWS.map((cat) => {
-        const ranked = (SLOT_ORDER as string[]).includes(cat) ? rk.bySlot[cat as Slot] : []
-        const list = [...ranked, ...memberItems.filter((i) => i.category === cat && !ranked.includes(i))]
+        const ranked =
+          cat === 'top'
+            ? [...rk.bySlot.top, ...rk.bySlot.dress]
+            : (SLOT_ORDER as string[]).includes(cat)
+              ? rk.bySlot[cat as Slot]
+              : []
+        const list = [...ranked, ...memberItems.filter((i) => groupOf(i.category) === cat && !ranked.includes(i))]
         const ordered = [...list.filter((i) => anchor.includes(i.id)), ...list.filter((i) => !anchor.includes(i.id))]
         const picked = ids
           .map((id) => items.find((item) => item.id === id))
-          .filter((item): item is WardrobeItem => !!item && item.category === cat)
+          .filter((item): item is WardrobeItem => !!item && groupOf(item.category) === cat)
         return {
           cat,
           list: [...picked.filter((item) => !ordered.some((candidate) => candidate.id === item.id)), ...ordered],
@@ -326,10 +334,13 @@ export default function TodayPick({
     if (confirm(mode === 'edit' ? '删掉这天的照片？' : '删掉今天这张照片？')) void run(() => onSave(existing?.itemIds ?? [], undefined, existing?.note ?? ''))
   }
 
-  const layerIds = (cat: Category) => ids.filter((id) => items.find((i) => i.id === id)?.category === cat)
+  const layerIds = (cat: Category) => ids.filter((id) => {
+    const item = items.find((i) => i.id === id)
+    return !!item && groupOf(item.category) === cat
+  })
   const layerItems = (cat: Category) => layerIds(cat).map((id) => items.find((i) => i.id === id)).filter((i): i is WardrobeItem => !!i)
   const canAddLayer = (cat: Category) =>
-    layerIds(cat).length < (LAYER_MAX[cat] ?? 0) && !!rows.find((r) => r.cat === cat)?.list.some((i) => !ids.includes(i.id))
+    layerIds(groupOf(cat)).length < (LAYER_MAX[groupOf(cat)] ?? 0) && !!rows.find((r) => r.cat === groupOf(cat))?.list.some((i) => !ids.includes(i.id))
   // －：减一件，去掉最后加的那件（单卡模式）
   const removeLast = (cat: Category) => {
     const layer = layerIds(cat)
@@ -342,18 +353,18 @@ export default function TodayPick({
     setEditSlot(null)
   }
   const openRow = (cat: Category, slot: number | 'add' | null = null) => {
-    setEditSlot(isLayer(cat) ? slot : null)
+    setEditSlot(isLayer(groupOf(cat)) ? slot : null)
     setOpenCat(cat)
     setOpenSub(undefined)
   }
   // 按「层」选：替换第 slot 层，或 add 加一层；选完收起
   const assignLayer = (cat: Category, slot: number | 'add', it: WardrobeItem) => {
-    if (!isLayer(cat) || it.category !== cat) return
+    if (!isLayer(groupOf(cat)) || groupOf(it.category) !== cat) return
     const layer = layerIds(cat)
     const max = LAYER_MAX[cat] ?? 0
     if (slot === 'add') {
       if (ids.includes(it.id) || layer.length >= max) return
-      const next = cat === 'top' ? ids.filter((x) => items.find((i) => i.id === x)?.category !== 'dress') : ids
+      const next = it.category === 'dress' ? ids.filter((x) => items.find((i) => i.id === x)?.category !== 'bottom') : ids
       setSel([...next, it.id])
     } else {
       const oldId = layer[slot]
@@ -371,39 +382,57 @@ export default function TodayPick({
         if (x === oldId) next.push(it.id)
         else if (x !== it.id) next.push(x)
       }
-      setSel(next)
+      setSel(it.category === 'dress' ? next.filter((x) => items.find((i) => i.id === x)?.category !== 'bottom') : next)
     }
     closePick()
   }
 
   // 点候选：上衣/配饰可多选留在展开态；其余选完收起卡片
   const pick = (it: WardrobeItem) => {
-    if (isLayer(it.category) && !ids.includes(it.id) && layerIds(it.category).length >= (LAYER_MAX[it.category] ?? 0)) return
+    const group = groupOf(it.category)
+    if (isLayer(group) && !ids.includes(it.id) && layerIds(group).length >= (LAYER_MAX[group] ?? 0)) return
     setSel(toggle(ids, it, items))
-    if (it.category !== 'accessory' && it.category !== 'top') {
+    if (group !== 'accessory' && group !== 'top') {
       setOpenCat(null)
       setOpenSub(undefined)
     }
   }
 
-  const slotOnId = typeof editSlot === 'number' && openCat && isLayer(openCat) ? (layerIds(openCat)[editSlot] ?? null) : null
+  const slotOnId = typeof editSlot === 'number' && openCat && isLayer(groupOf(openCat)) ? (layerIds(openCat)[editSlot] ?? null) : null
   const open = rows.find((r) => r.cat === openCat)
   const memberIds = new Set(memberItems.map((item) => item.id))
   // 子类格子只按当前成员的衣服分组；已选但移走的衣服不进子类、直接在下面候选里可取消
-  const subs = open
-    ? SUBTYPES[open.cat]?.map((x) => ({ ...x, list: open.list.filter((i) => i.subtype === x.key && memberIds.has(i.id)) })).filter((x) => x.list.length > 0) ?? []
+  const subs: { key: string; label: string; list: WardrobeItem[] }[] = open
+    ? [
+        ...(SUBTYPES[open.cat === 'top' ? 'top' : open.cat] ?? []).map((x) => ({
+          key: x.key,
+          label: x.label,
+          list: open.list.filter((i) => i.category === open.cat && i.subtype === x.key && memberIds.has(i.id)),
+        })),
+        ...(open.cat === 'top'
+          ? [{
+              key: '__dress',
+              label: '连衣裙',
+              list: open.list.filter((i) => i.category === 'dress' && memberIds.has(i.id)),
+            }]
+          : []),
+      ].filter((x) => x.list.length > 0)
     : []
   const subIds = new Set(subs.flatMap((x) => x.list.map((i) => i.id)))
   const options = open
     ? openSub
-      ? open.list.filter((i) => i.subtype === openSub && memberIds.has(i.id))
+      ? open.list.filter((i) => (
+          open.cat === 'top' && openSub === '__dress'
+            ? i.category === 'dress'
+            : i.category === open.cat && i.subtype === openSub
+        ) && memberIds.has(i.id))
       : subs.length
         ? open.list.filter((i) => !subIds.has(i.id))
         : open.list
     : []
   // 叠穿选衣卡里「已穿、不能重复选」的候选：加一层=已穿的都不行；换某层=别的层已穿的不能再选
   const layerTaken = (it: WardrobeItem) => {
-    if (!openCat || !isLayer(openCat) || editSlot === null) return false
+    if (!openCat || !isLayer(groupOf(openCat)) || editSlot === null) return false
     const layer = layerIds(openCat)
     if (editSlot === 'add') return ids.includes(it.id)
     return layer.includes(it.id) && it.id !== slotOnId
@@ -418,14 +447,15 @@ export default function TodayPick({
       {!base && mode === 'today' && <div className="muted">👗 {missingHint(memberItems, ctx)}</div>}
 
       {rows.map((r) => {
+        const displayLabel = rowLabel(r.cat, r.list.some((item) => item.category === 'dress') || r.picked.some((item) => item.category === 'dress'))
         if (openCat === r.cat) {
           return (
             <div className="outfit-card open" key={r.cat} data-cat={r.cat}>
               <div className="oc-bar">
-                <b>{label(r.cat)}{isLayer(r.cat) && r.picked.length > 1 ? ` · 已穿 ${r.picked.length} 件` : ''}</b>
+                <b>{displayLabel}{isLayer(groupOf(r.cat)) && r.picked.length > 1 ? ` · 已穿 ${r.picked.length} 件` : ''}</b>
                 <button className="oc-close" onClick={() => { setOpenCat(null); setOpenSub(undefined); setEditSlot(null) }}>‹ 收起</button>
               </div>
-              {isLayer(r.cat) && r.picked.length >= (LAYER_MAX[r.cat] ?? Infinity) && <div className="oc-hint">最多叠穿 {LAYER_MAX[r.cat]} 件，{label(r.cat)}小卡上的 － 可以减一件</div>}
+              {isLayer(groupOf(r.cat)) && r.picked.length >= (LAYER_MAX[groupOf(r.cat)] ?? Infinity) && <div className="oc-hint">最多叠穿 {LAYER_MAX[groupOf(r.cat)]} 件，{displayLabel}小卡上的 － 可以减一件</div>}
               {subs.length > 0 && !openSub && (
                 <div className="sub-grid">
                   {subs.map((x) => (
@@ -439,14 +469,14 @@ export default function TodayPick({
               )}
               {(options.length > 0 || subs.length === 0) && (
                 <div className="pick-options">
-                  {openSub && <button className="sub-back" onClick={() => setOpenSub(undefined)}>‹ {label(r.cat)}</button>}
+                  {openSub && <button className="sub-back" onClick={() => setOpenSub(undefined)}>‹ {displayLabel}</button>}
                   {options.map((it) => (
                     <PickOption
                       key={it.id}
                       item={it}
-                      on={isLayer(openCat) && editSlot !== null ? it.id === slotOnId : ids.includes(it.id)}
+                      on={isLayer(groupOf(openCat)) && editSlot !== null ? it.id === slotOnId : ids.includes(it.id)}
                       disabled={layerTaken(it)}
-                      onTap={(x) => (isLayer(openCat) && editSlot !== null ? assignLayer(openCat, editSlot, x) : pick(x))}
+                      onTap={(x) => (isLayer(groupOf(openCat)) && editSlot !== null ? assignLayer(openCat, editSlot, x) : pick(x))}
                     />
                   ))}
                 </div>
@@ -454,13 +484,14 @@ export default function TodayPick({
             </div>
           )
         }
-        if (isLayer(r.cat) && layerIds(r.cat).length >= 2) {
+        if (isLayer(groupOf(r.cat)) && layerIds(r.cat).length >= 2) {
           const layer = layerIds(r.cat)
           return (
             <LayerSlots
               key={r.cat}
               cat={r.cat}
               layers={layerItems(r.cat)}
+              rowLabelText={displayLabel}
               canAdd={canAddLayer(r.cat)}
               onOpenSlot={(i) => openRow(r.cat, i)}
               onRemoveSlot={(i) => setSel(ids.filter((x) => x !== layer[i]))}
@@ -472,15 +503,16 @@ export default function TodayPick({
           <PickCard
             key={r.cat}
             cat={r.cat}
+            rowLabelText={displayLabel}
             items={r.picked}
             on={r.picked.length > 0}
             count={r.picked.length}
             selIds={r.picked.map((i) => i.id)}
-            onOpen={() => openRow(r.cat, isLayer(r.cat) ? (r.picked.length ? 0 : 'add') : null)}
-            onAdd={isLayer(r.cat) ? () => openRow(r.cat, 'add') : undefined}
-            onRemove={isLayer(r.cat) ? () => removeLast(r.cat) : undefined}
-            canAdd={isLayer(r.cat) ? canAddLayer(r.cat) : true}
-            canRemove={isLayer(r.cat) ? layerIds(r.cat).length > 0 : true}
+            onOpen={() => openRow(r.cat, isLayer(groupOf(r.cat)) ? (r.picked.length ? 0 : 'add') : null)}
+            onAdd={isLayer(groupOf(r.cat)) ? () => openRow(r.cat, 'add') : undefined}
+            onRemove={isLayer(groupOf(r.cat)) ? () => removeLast(r.cat) : undefined}
+            canAdd={isLayer(groupOf(r.cat)) ? canAddLayer(r.cat) : true}
+            canRemove={isLayer(groupOf(r.cat)) ? layerIds(r.cat).length > 0 : true}
           />
         )
       })}
