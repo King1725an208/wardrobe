@@ -187,6 +187,7 @@ try {
       photoHash: await hash(item.photo),
       originalHash: item.originalPhoto ? await hash(item.originalPhoto) : null,
       hasOriginal: !!item.originalPhoto,
+      note: item.note,
     })))
     return {
       items: mapped,
@@ -318,6 +319,37 @@ try {
     () => page.evaluate(() => !document.querySelector('.bg-pending') && !document.body.innerText.includes('抠图中')),
     '三件批量任务结束',
   )
+
+  const generationBeforeEdit = genCalls
+  const beforeEdit = await readState()
+  const oldEditPhoto = beforeEdit.items.find((item) => item.id === 'recut-a')?.photoHash
+  genDelay = 2500
+  await page.click('.tool-wrap > button')
+  await page.waitForSelector('.tool-menu')
+  await page.click('xpath/.//div[contains(@class, "tool-menu")]//button[contains(., "重新抠图")]')
+  await page.click('.card[data-item-id="recut-a"] .card-select-overlay')
+  await page.waitForFunction(() => document.querySelector('.recut-banner')?.innerText.includes('已选 1 件'))
+  await page.click('.recut-banner button:first-child')
+  await waitFor(() => genCalls === generationBeforeEdit + 1, '编辑测试的抠图请求开始')
+  await page.click('.card[data-item-id="recut-a"] .card-img')
+  await page.waitForSelector('xpath/.//button[contains(., "保存修改")]')
+  await waitFor(async () => {
+    const state = await readState()
+    return state.items.find((item) => item.id === 'recut-a')?.photoHash !== oldEditPhoto
+  }, '详情页打开期间抠图完成')
+  const editCutout = (await readState()).items.find((item) => item.id === 'recut-a')?.photoHash
+  check('详情编辑页打开期间后台完成并替换主图', !!editCutout && editCutout !== oldEditPhoto)
+
+  const noteInput = 'xpath/.//label[contains(., "备注")]/following-sibling::input[1]'
+  await page.click(noteInput)
+  await page.type(noteInput, '重抠后补充备注')
+  await page.click('xpath/.//button[contains(., "保存修改")]')
+  await page.waitForSelector('.card[data-item-id="recut-a"]')
+  const afterEdit = await readState()
+  const editedItem = afterEdit.items.find((item) => item.id === 'recut-a')
+  check('保存备注后保留后台生成的新主图', editedItem?.photoHash === editCutout)
+  check('详情编辑保存备注成功', editedItem?.note === '重抠后补充备注')
+  check('详情编辑期间的后台任务已清空', afterEdit.tasks === 0)
 } catch (error) {
   console.error('❌ 异常:', error instanceof Error ? error.message : error)
   checks.push({ name: '测试执行异常', ok: false })
