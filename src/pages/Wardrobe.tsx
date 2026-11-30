@@ -18,13 +18,15 @@ type TagKey = 'category' | 'season' | 'color' | 'style' | 'material' | 'wear'
 function Card({
   item,
   onOpen,
-  moving,
+  selecting,
+  selectable,
   selected,
   onToggle,
 }: {
   item: WardrobeItem
   onOpen: (id: string) => void
-  moving: boolean
+  selecting: boolean
+  selectable: boolean
   selected: boolean
   onToggle: (id: string) => void
 }) {
@@ -133,11 +135,12 @@ function Card({
           </div>
         )}
       </div>
-      {moving && (
+      {selecting && (
         <button
           type="button"
-          className="card-select-overlay"
-          aria-label={selected ? '取消选择' : '选择衣服'}
+          className={`card-select-overlay ${selectable ? '' : 'card-select-disabled'}`}
+          aria-label={!selectable ? (bgPending || aiPending ? '处理中' : '没有原图，不能重新抠图') : selected ? '取消选择' : '选择衣服'}
+          disabled={!selectable}
           onClick={() => onToggle(item.id)}
         >
           {selected && <span>✓</span>}
@@ -166,11 +169,12 @@ export default function Wardrobe({ onOpen }: { onOpen: (id: string) => void }) {
   const [dupMsg, setDupMsg] = useState('')
   const [aiMsg, setAiMsg] = useState('')
   const memberAiPending = aiPending.filter((id) => items.some((i) => i.id === id))
+  const memberBgPending = bgPending.filter((id) => items.some((i) => i.id === id))
   const members = membersOf(settings)
   const memberId = currentMemberId(settings)
-  const [moving, setMoving] = useState(false)
+  const [selMode, setSelMode] = useState<'move' | 'recut' | null>(null)
   const [toolsOpen, setToolsOpen] = useState(false)
-  const [moveIds, setMoveIds] = useState<string[]>([])
+  const [selIds, setSelIds] = useState<string[]>([])
 
   const filtered = useMemo(() => {
     // 查重结果视图：只按组序显示这些件，忽略其他筛选
@@ -293,12 +297,31 @@ export default function Wardrobe({ onOpen }: { onOpen: (id: string) => void }) {
   }
 
   const moveItems = async (ownerId: string) => {
-    for (const id of moveIds) {
+    for (const id of selIds) {
       const latest = useStore.getState().items.find((item) => item.id === id)
       if (latest) await update({ ...latest, ownerId })
     }
-    setMoving(false)
-    setMoveIds([])
+    setSelMode(null)
+    setSelIds([])
+  }
+
+  const recutSelected = async () => {
+    const selectedIds = [...selIds]
+    const n = selectedIds.length
+    if (!n) return
+    const cost = (n * 0.12).toFixed(1)
+    if (!window.confirm(`用原照片重新抠 ${n} 件（约 ${cost} 元），完成后自动换图，原照片保留；可以关掉页面，下次打开继续。确定？`)) return
+    let queued = 0
+    for (const id of selectedIds) {
+      const state = useStore.getState()
+      const latest = state.items.find((item) => item.id === id)
+      if (!latest?.originalPhoto || state.bgPending.includes(id) || state.aiPending.includes(id)) continue
+      await state.enqueueBg(id, latest.originalPhoto, true)
+      queued++
+    }
+    setSelMode(null)
+    setSelIds([])
+    setAiMsg(`已加入抠图队列 ${queued} 件，完成后自动换图`)
   }
 
   return (
@@ -309,7 +332,7 @@ export default function Wardrobe({ onOpen }: { onOpen: (id: string) => void }) {
         actions={(
         <div className="tool-wrap">
           <button
-            className={toolsOpen || rawOnly || dupIds !== null || moving ? 'on' : ''}
+            className={toolsOpen || rawOnly || dupIds !== null || selMode !== null ? 'on' : ''}
             onClick={() => setToolsOpen((v) => !v)}
           >
             工具 ▾
@@ -328,6 +351,18 @@ export default function Wardrobe({ onOpen }: { onOpen: (id: string) => void }) {
                     🔄 重新识图（{aiRedo.length} 件）
                   </button>
                 )}
+                {!!settings.doubaoApiKey && items.some((i) => i.originalPhoto) && (
+                  <button
+                    className={selMode === 'recut' ? 'on' : ''}
+                    onClick={() => {
+                      setToolsOpen(false)
+                      setSelMode((mode) => mode === 'recut' ? null : 'recut')
+                      setSelIds([])
+                    }}
+                  >
+                    {selMode === 'recut' ? '✓ 重新抠图' : '🪄 重新抠图'}
+                  </button>
+                )}
                 <button
                   className={rawOnly ? 'on' : ''}
                   onClick={() => { setToolsOpen(false); setRawOnly((v) => !v); setBgMsg(''); setDupIds(null); setDupMsg('') }}
@@ -343,10 +378,14 @@ export default function Wardrobe({ onOpen }: { onOpen: (id: string) => void }) {
                 </button>
                 {members.length > 1 && (
                   <button
-                    className={moving ? 'on' : ''}
-                    onClick={() => { setToolsOpen(false); setMoving((v) => !v); setMoveIds([]) }}
+                    className={selMode === 'move' ? 'on' : ''}
+                    onClick={() => {
+                      setToolsOpen(false)
+                      setSelMode((mode) => mode === 'move' ? null : 'move')
+                      setSelIds([])
+                    }}
                   >
-                    {moving ? '✓ 移动' : '移动'}
+                    {selMode === 'move' ? '✓ 移动' : '移动'}
                   </button>
                 )}
               </div>
@@ -355,21 +394,31 @@ export default function Wardrobe({ onOpen }: { onOpen: (id: string) => void }) {
         </div>
         )}
       />
-      {moving && (
+      {selMode === 'move' && (
         <div className="bg-banner move-banner">
-          <p className="muted">已选 {moveIds.length} 件</p>
+          <p className="muted">已选 {selIds.length} 件</p>
           <div className="h1-btns">
             {members.filter((m) => m.id !== memberId).map((m) => (
-              <button key={m.id} disabled={!moveIds.length} onClick={() => void moveItems(m.id)}>
+              <button key={m.id} disabled={!selIds.length} onClick={() => void moveItems(m.id)}>
                 移到 {m.name}
               </button>
             ))}
-            <button onClick={() => { setMoving(false); setMoveIds([]) }}>取消</button>
+            <button onClick={() => { setSelMode(null); setSelIds([]) }}>取消</button>
           </div>
         </div>
       )}
-      {(memberAiPending.length > 0 || !!aiMsg) && (
+      {selMode === 'recut' && (
+        <div className="bg-banner move-banner recut-banner">
+          <p className="muted">已选 {selIds.length} 件（约 {(selIds.length * 0.12).toFixed(1)} 元）</p>
+          <div className="h1-btns">
+            <button disabled={!selIds.length} onClick={() => void recutSelected()}>重新抠图</button>
+            <button onClick={() => { setSelMode(null); setSelIds([]) }}>取消</button>
+          </div>
+        </div>
+      )}
+      {(memberBgPending.length > 0 || memberAiPending.length > 0 || !!aiMsg) && (
         <div className="bg-banner">
+          {memberBgPending.length > 0 && <p className="muted">抠图中 {memberBgPending.length} 件…</p>}
           {memberAiPending.length > 0 && <p className="muted">识图中 {memberAiPending.length} 件…</p>}
           {aiMsg && <p className="muted">{aiMsg}</p>}
         </div>
@@ -441,9 +490,10 @@ export default function Wardrobe({ onOpen }: { onOpen: (id: string) => void }) {
               key={i.id}
               item={i}
               onOpen={onOpen}
-              moving={moving}
-              selected={moveIds.includes(i.id)}
-              onToggle={(id) => setMoveIds((ids) => ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id])}
+              selecting={selMode !== null}
+              selectable={selMode !== 'recut' || (!!i.originalPhoto && !bgPending.includes(i.id) && !aiPending.includes(i.id))}
+              selected={selIds.includes(i.id)}
+              onToggle={(id) => setSelIds((ids) => ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id])}
             />
           ))}
         </div>
