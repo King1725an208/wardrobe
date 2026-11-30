@@ -134,7 +134,7 @@ export const useStore = create<State>((set, get) => ({
     const s = get().settings
     if (!s.doubaoApiKey || (!force && s.removeBg === false)) return // 没 key 或用户关了去背景：不补
     if (!get().bgPending.includes(itemId)) set({ bgPending: [...get().bgPending, itemId] })
-    await enqueueBgTask(itemId, photo, s)
+    await enqueueBgTask(itemId, photo, s, force)
   },
   holdBg: async (itemId, photo) => {
     if (!get().bgPending.includes(itemId)) set({ bgPending: [...get().bgPending, itemId] })

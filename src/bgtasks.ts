@@ -69,7 +69,7 @@ async function runBgTask(t: BgTask) {
   }
   try {
     // 原图已是白底/透明底就不浪费一次生成（例如电商图），直接消任务
-    const plain = await hasPlainBackground(photo)
+    const plain = !t.force && (await hasPlainBackground(photo))
     const cutout = plain ? null : await removeBackground(photo, settingsRef)
     await db.deleteBgTask(t.itemId)
     scheduled.delete(t.itemId)
@@ -110,10 +110,10 @@ function schedule(t: BgTask) {
   void pool(() => runTask(t))
 }
 
-/** 保存时入队一条补抠任务（同件已有任务则覆盖重来） */
-export async function enqueueBgTask(itemId: string, photo: Blob, s: Settings): Promise<void> {
+/** 保存时或手动重新抠图时入队一条补抠任务（同件已有任务则覆盖重来） */
+export async function enqueueBgTask(itemId: string, photo: Blob, s: Settings, force = false): Promise<void> {
   settingsRef = s
-  const t: BgTask = { itemId, photo, kind: 'bg', tries: 0, createdAt: Date.now() }
+  const t: BgTask = { itemId, photo, force, kind: 'bg', tries: 0, createdAt: Date.now() }
   await db.putBgTask(t)
   scheduled.delete(itemId) // 可能是在飞交接失败转过来的（holdBgTask 占着位）
   schedule(t)

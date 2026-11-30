@@ -115,12 +115,13 @@ try {
       ctx.fillRect(48, 24, 104, 152)
       canvas.toBlob(resolve, 'image/png')
     })
-    const [damagedA, damagedB, damagedNoOriginal, originalA, originalB] = await Promise.all([
+    const [damagedA, damagedB, damagedNoOriginal, originalA, originalB, originalPlain] = await Promise.all([
       makePhoto('#f4f0f1', '#efcbd2'),
       makePhoto('#f3f1ef', '#d9d9df'),
       makePhoto('#f4f0f1', '#e5d7cf'),
       makePhoto('#485f78', '#d85c79'),
       makePhoto('#425f52', '#4772bd'),
+      makePhoto('#ffffff', '#333333'),
     ])
     const now = Date.now()
     const base = {
@@ -135,6 +136,7 @@ try {
       { ...base, id: 'recut-a', photo: damagedA, originalPhoto: originalA },
       { ...base, id: 'recut-b', photo: damagedB, originalPhoto: originalB, createdAt: now + 1 },
       { ...base, id: 'recut-no-original', photo: damagedNoOriginal, createdAt: now + 2 },
+      { ...base, id: 'recut-plain', photo: damagedA, originalPhoto: originalPlain, createdAt: now + 3 },
     ]
     const db = await new Promise((resolve, reject) => {
       const request = indexedDB.open('wardrobe')
@@ -191,7 +193,7 @@ try {
   const before = await readState()
   const beforeItems = new Map(before.items.map((item) => [item.id, item]))
   check('测试设置关闭了自动去背景', before.removeBg === false)
-  check('两件目标衣服有原照片、第三件没有', ['recut-a', 'recut-b'].every((id) => beforeItems.get(id)?.hasOriginal) && !beforeItems.get('recut-no-original')?.hasOriginal)
+  check('测试衣物包含目标原图与一件无原图衣物', ['recut-a', 'recut-b', 'recut-plain'].every((id) => beforeItems.get(id)?.hasOriginal) && !beforeItems.get('recut-no-original')?.hasOriginal)
 
   await page.click('.tool-wrap > button')
   await page.waitForSelector('.tool-menu')
@@ -233,6 +235,48 @@ try {
   check('抠图完成后卡片角标和抠图中提示消失', true)
   check('确认提示按两件和估算费用显示', dialogs.length === 1 && dialogs[0].type === 'confirm' && dialogs[0].message.includes('重新抠 2 件（约 0.2 元）'))
   check('入队提示说明完成后自动换图', await page.evaluate(() => document.body.innerText.includes('已加入抠图队列 2 件，完成后自动换图')))
+
+  const plainCorner = await page.evaluate(async () => {
+    const db = await new Promise((resolve, reject) => {
+      const request = indexedDB.open('wardrobe')
+      request.onsuccess = () => resolve(request.result)
+      request.onerror = () => reject(request.error)
+    })
+    const item = await new Promise((resolve, reject) => {
+      const request = db.transaction('items').objectStore('items').get('recut-plain')
+      request.onsuccess = () => resolve(request.result)
+      request.onerror = () => reject(request.error)
+    })
+    db.close()
+    const bitmap = await createImageBitmap(item.originalPhoto)
+    const canvas = document.createElement('canvas')
+    canvas.width = bitmap.width
+    canvas.height = bitmap.height
+    const context = canvas.getContext('2d')
+    context.drawImage(bitmap, 0, 0)
+    const pixel = Array.from(context.getImageData(0, 0, 1, 1).data.slice(0, 3))
+    bitmap.close()
+    return pixel
+  })
+  check('重新抠图原照片确为白底', plainCorner.every((channel) => channel === 255), plainCorner.join(','))
+  await page.click('.tool-wrap > button')
+  await page.waitForSelector('.tool-menu')
+  await page.click('xpath/.//div[contains(@class, "tool-menu")]//button[contains(., "重新抠图")]')
+  await page.click('.card[data-item-id="recut-plain"] .card-select-overlay')
+  await page.waitForFunction(() => document.querySelector('.recut-banner')?.innerText.includes('已选 1 件（约 0.1 元）'))
+  await page.click('.recut-banner button:first-child')
+  await waitFor(() => genCalls === 3, '白底原照片也调用 Seedream')
+  await waitFor(async () => {
+    const state = await readState()
+    const item = state.items.find((row) => row.id === 'recut-plain')
+    return state.tasks === 0 && item?.photoHash !== beforeItems.get('recut-plain')?.photoHash
+  }, '白底原照片重新生成并替换主图')
+  const afterPlain = await readState()
+  check('白底原照片在手动重新抠图时仍发送生成请求', genCalls === 3)
+  check(
+    '白底原照片重抠后字节保持不变',
+    afterPlain.items.find((item) => item.id === 'recut-plain')?.originalHash === beforeItems.get('recut-plain')?.originalHash,
+  )
 } catch (error) {
   console.error('❌ 异常:', error instanceof Error ? error.message : error)
   checks.push({ name: '测试执行异常', ok: false })
