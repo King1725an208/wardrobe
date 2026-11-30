@@ -219,7 +219,8 @@ export async function cloudBackup(
       !r.id.startsWith('meta_') && // 成员名单永不当多余删
       inScope(memberId, r.id) &&
       !localKeys.has(r.id) &&
-      // 只删确定是「本机这边传上去又删掉了」的：带本成员前缀，或缓存里传过
+      // 无前缀旧条目：只有缓存里确认是本机传过的才删，防止把别人旧版备份传上来、没标归属的衣服误删；
+      // 代价是升级前删除的旧衣服云端可能残留一次——恢复回来再删一遍就会带着缓存被清掉
       (r.id.startsWith(MEMBER_PREFIX) || r.id in cached),
   )
   // 自动备份不做大批量删除：万一本机数据被系统清掉了，不能顺手把云端也清空
