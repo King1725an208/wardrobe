@@ -26,8 +26,8 @@ interface State {
   saveSettings: (patch: Partial<Settings>) => Promise<void>
   /** 后台补抠成功/在飞抠图交接：主图换成白底图（原图存 originalPhoto） */
   completeBg: (itemId: string, cutout: Blob) => Promise<void>
-  /** 保存时抠图已失败 → 落一条后台补抠任务（P2-2） */
-  enqueueBg: (itemId: string, photo: Blob) => Promise<void>
+  /** 保存时抠图已失败，或从原照片重新抠图 → 落一条后台补抠任务（P2-2） */
+  enqueueBg: (itemId: string, photo: Blob, force?: boolean) => Promise<void>
   /** 保存时抠图还在飞：落占位任务，杀掉 App 后重开也能补上白底图 */
   holdBg: (itemId: string, photo: Blob) => Promise<void>
   /** 衣柜页识图：把一件衣服的 AI 识别排进后台队列；mode=fill 只填空字段，overwrite 覆盖已有识别字段 */
@@ -130,11 +130,11 @@ export const useStore = create<State>((set, get) => ({
     if (it) await get().update({ ...it, photo: cutout, originalPhoto: it.originalPhoto ?? it.photo })
     set({ bgPending: get().bgPending.filter((id) => id !== itemId) })
   },
-  enqueueBg: async (itemId, photo) => {
+  enqueueBg: async (itemId, photo, force = false) => {
     const s = get().settings
-    if (!s.doubaoApiKey || s.removeBg === false) return // 没 key 或用户关了去背景：不补
+    if (!s.doubaoApiKey || (!force && s.removeBg === false)) return // 没 key 或用户关了去背景：不补
     if (!get().bgPending.includes(itemId)) set({ bgPending: [...get().bgPending, itemId] })
-    await enqueueBgTask(itemId, photo, s)
+    await enqueueBgTask(itemId, photo, s, force)
   },
   holdBg: async (itemId, photo) => {
     if (!get().bgPending.includes(itemId)) set({ bgPending: [...get().bgPending, itemId] })

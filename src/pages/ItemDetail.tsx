@@ -22,6 +22,8 @@ function EditItem({ item, onDone }: { item: WardrobeItem; onDone: () => void }) 
   // 当前主图 / 原图（换照片后两者都会被替换）
   const [photo, setPhoto] = useState<Blob>(item.photo)
   const [original, setOriginal] = useState<Blob | undefined>(item.originalPhoto)
+  const [photo0] = useState(item.photo)
+  const [orig0] = useState(item.originalPhoto)
   const [bg, setBg] = useState<'idle' | 'loading' | 'failed'>('idle')
   const [bgError, setBgError] = useState('')
   const [saving, setSaving] = useState(false)
@@ -135,7 +137,15 @@ function EditItem({ item, onDone }: { item: WardrobeItem; onDone: () => void }) 
   const save = async () => {
     setSaving(true)
     try {
-      await update({ ...item, ...draftToFields(draft), manualWearLevel: manualLv, photo, originalPhoto: original })
+      const latest = useStore.getState().items.find((i) => i.id === item.id) ?? item
+      const photoChanged = photo !== photo0 || original !== orig0
+      await update({
+        ...latest,
+        ...draftToFields(draft),
+        manualWearLevel: manualLv,
+        photo: photoChanged ? photo : latest.photo,
+        originalPhoto: photoChanged ? original : latest.originalPhoto,
+      })
       onDone()
     } finally {
       setSaving(false)
