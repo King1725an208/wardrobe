@@ -6,7 +6,7 @@ import type { Member } from '../types'
 import { DEFAULT_AI_PROXY } from '../ai'
 import { exportItemsJson, parseItemsJson } from '../backup'
 import { bulkPutItems, clearWardrobe, saveOutfit } from '../db'
-import { cloudBackup, cloudRestore, dropHashCache, getBackupCode, setBackupCode } from '../cloud'
+import { cloudBackup, cloudPeek, cloudRestore, dropHashCache, getBackupCode, setBackupCode } from '../cloud'
 import { clearCleared, ensurePersisted, markBackup, markCleared, useBackupStatus } from '../autobackup'
 import { localDate } from '../date'
 import { avatarOf, currentMemberId, memberColor, membersOf, ownerOf } from '../members'
@@ -46,6 +46,7 @@ export default function SettingsPage() {
   const [cloudMsg, setCloudMsg] = useState('')
   const [cloudBusy, setCloudBusy] = useState(false)
   const backup = useBackupStatus()
+  const [clearArmed, setClearArmed] = useState(false)
   const [persisted, setPersisted] = useState<boolean | undefined>()
   const members = membersOf(settings)
   useEffect(() => {
@@ -53,7 +54,9 @@ export default function SettingsPage() {
   }, [])
 
   const doCloudBackup = async () => {
-    if (!items.length && !window.confirm('本机衣柜是空的，云备份会把云端这个取件码下的衣服和穿搭全部清空，确定继续？')) return
+    const mid0 = currentMemberId(settings)
+    const isEmpty = !items.filter((i) => ownerOf(i) === mid0).length && !outfits.filter((o) => ownerOf(o) === mid0).length
+    if (isEmpty && !window.confirm(`当前成员「${members.find((m) => m.id === mid0)?.name ?? '我'}」本机没有衣服和穿搭，云备份会把 TA 云端的记录清空（其他成员不受影响），确定继续？`)) return
     setCloudBusy(true)
     try {
       const c = setBackupCode(code)
@@ -78,7 +81,6 @@ export default function SettingsPage() {
   }
 
   const doCloudRestore = async () => {
-    if (!window.confirm(`用取件码「${code.trim().toUpperCase()}」从云端恢复？同 id 的衣服和穿搭会被云端版本覆盖。`)) return
     setCloudBusy(true)
     try {
       const c = setBackupCode(code)
@@ -88,6 +90,19 @@ export default function SettingsPage() {
         ...items.map((i) => i.id),
         ...outfits.map((o) => `outfit_${o.id}`),
       ])
+      const mName = members.find((m) => m.id === mid)?.name ?? '我'
+      // 先告诉用户会动多少件再确认，防止误触
+      let remoteCount = '?'
+      let syncedCount = '?'
+      try {
+        const peek = await cloudPeek(settings, c, mid, localKeys)
+        remoteCount = String(peek.remote)
+        syncedCount = String(peek.synced)
+      } catch {
+        /* 摸底失败也能恢复，确认文案里不写件数 */
+      }
+      const counts = remoteCount === '?' ? '' : `云端「${mName}」共 ${remoteCount} 条（其中 ${syncedCount} 条本机已同步会跳过）。`
+      if (!window.confirm(`用取件码「${c}」恢复？${counts}只动当前成员的衣服和穿搭，其他成员不受影响；同 id 的会被云端版本覆盖。`)) return
       const existing = new Set(items.map((i) => i.id))
       let added = 0
       let membersFromBackup: Member[] | undefined
@@ -355,9 +370,15 @@ export default function SettingsPage() {
       {cloudMsg && <p className={cloudMsg.startsWith('⚠️') ? 'muted' : 'ok'}>{cloudMsg}</p>}
       <button
         type="button"
-        className="member-switch muted"
+        className={clearArmed ? 'member-switch danger-armed' : 'member-switch muted'}
         onClick={async () => {
-          if (!window.confirm('清空本机所有衣服和穿搭记录？未保存的录入照片也会一并删除（云端没有它们的备份）。口令、成员和设置保留，清空后可点「云恢复」重新下载。')) return
+          // 两步确认防误触：第一次点只是把按钮变红，3 秒内再点才真正清空（口令、成员、设置保留）
+          if (!clearArmed) {
+            setClearArmed(true)
+            setTimeout(() => setClearArmed(false), 3000)
+            return
+          }
+          setClearArmed(false)
           await clearWardrobe()
           dropHashCache() // 增量缓存一并清掉，恢复后要重新比对
           markCleared() // 恢复前暂停自动备份，免得把云端当删除同步
@@ -366,7 +387,7 @@ export default function SettingsPage() {
         }}
         disabled={cloudBusy}
       >
-        清空本机衣服和穿搭
+        {clearArmed ? '⚠️ 再点一次确认清空全部衣服和穿搭' : '清空本机衣服和穿搭'}
       </button>
       <label className="row">
         <input

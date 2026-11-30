@@ -120,6 +120,7 @@ button { font: inherit; cursor: pointer; border: none; background: none; color: 
 .member-avatar.small { width: 28px; height: 28px; flex-basis: 28px; font-size: 0.8rem; }
 .member-bar-right { display: flex; align-items: center; gap: 8px; margin-left: auto; }
 .member-switch { padding: 4px 0; font-size: 0.8rem; white-space: nowrap; }
+.danger-armed { color: #c0392b !important; font-weight: 600; }
 .member-sheet { width: min(92vw, 420px); max-height: 82vh; overflow-y: auto; display: grid; gap: 10px; padding: 16px; border-radius: var(--radius); background: var(--bg); box-shadow: 0 10px 34px rgba(40, 60, 40, 0.25); }
 .member-option { width: 100%; min-height: 68px; display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); text-align: left; }
 .member-option.current { border: 2px solid var(--accent); padding: 9px 11px; }
