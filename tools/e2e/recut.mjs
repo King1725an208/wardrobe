@@ -21,6 +21,7 @@ function check(name, ok, detail = '') {
 }
 
 let genCalls = 0
+let genDelay = 600
 const TINY_B64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -44,7 +45,7 @@ const stub = createServer((req, res) => {
           res.writeHead(200, headers)
           res.end(JSON.stringify({ data: [{ b64_json: TINY_B64 }] }))
         } catch { /* 页面已关闭 */ }
-      }, 600).unref()
+      }, genDelay).unref()
       return
     }
     res.writeHead(404, headers)
@@ -187,7 +188,12 @@ try {
       originalHash: item.originalPhoto ? await hash(item.originalPhoto) : null,
       hasOriginal: !!item.originalPhoto,
     })))
-    return { items: mapped, tasks: tasks.length, removeBg: settingsRow?.value?.removeBg }
+    return {
+      items: mapped,
+      tasks: tasks.length,
+      taskIds: tasks.map((task) => task.itemId),
+      removeBg: settingsRow?.value?.removeBg,
+    }
   })
 
   const before = await readState()
@@ -276,6 +282,41 @@ try {
   check(
     '白底原照片重抠后字节保持不变',
     afterPlain.items.find((item) => item.id === 'recut-plain')?.originalHash === beforeItems.get('recut-plain')?.originalHash,
+  )
+  await waitFor(
+    () => page.evaluate(() => !document.querySelector('.bg-pending') && !document.body.innerText.includes('抠图中')),
+    '白底原照片重抠完成',
+  )
+
+  const generationBeforeDelete = genCalls
+  const deleteIds = ['recut-a', 'recut-b', 'recut-plain']
+  genDelay = 5000
+  await page.click('.tool-wrap > button')
+  await page.waitForSelector('.tool-menu')
+  await page.click('xpath/.//div[contains(@class, "tool-menu")]//button[contains(., "重新抠图")]')
+  for (const id of deleteIds) await page.click(`.card[data-item-id="${id}"] .card-select-overlay`)
+  await page.waitForFunction(() => document.querySelector('.recut-banner')?.innerText.includes('已选 3 件'))
+  await page.click('.recut-banner button:first-child')
+  await waitFor(() => genCalls === generationBeforeDelete + 2, '前两件进入并发生成')
+  await waitFor(async () => {
+    const state = await readState()
+    return deleteIds.every((id) => state.taskIds.includes(id))
+  }, '三件抠图任务均已入队')
+  check('并发池已启动前两件，第三件仍在等待队列', genCalls === generationBeforeDelete + 2)
+  await page.click('.card[data-item-id="recut-plain"] .card-img')
+  await page.waitForSelector('button.danger')
+  await page.click('button.danger')
+  await waitFor(async () => !(await readState()).items.some((item) => item.id === 'recut-plain'), '通过衣物详情删除第三件')
+  check('第三件任务开始前已从衣柜删除', !(await readState()).items.some((item) => item.id === 'recut-plain'))
+  await waitFor(async () => {
+    const state = await readState()
+    return state.tasks === 0 && genCalls === generationBeforeDelete + 2
+  }, '已删除衣物的排队任务清除且未调用生成', 20000)
+  const afterDelete = await readState()
+  check('已删除衣物的任务被清除且未产生第三次生成', afterDelete.tasks === 0 && genCalls === generationBeforeDelete + 2)
+  await waitFor(
+    () => page.evaluate(() => !document.querySelector('.bg-pending') && !document.body.innerText.includes('抠图中')),
+    '三件批量任务结束',
   )
 } catch (error) {
   console.error('❌ 异常:', error instanceof Error ? error.message : error)

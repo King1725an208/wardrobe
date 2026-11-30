@@ -68,6 +68,12 @@ async function runBgTask(t: BgTask) {
     return
   }
   try {
+    if (!(await db.getItem(t.itemId))) {
+      await db.deleteBgTask(t.itemId)
+      scheduled.delete(t.itemId)
+      listener(t.itemId, null, '衣服不存在', true)
+      return
+    }
     // 原图已是白底/透明底就不浪费一次生成（例如电商图），直接消任务
     const plain = !t.force && (await hasPlainBackground(photo))
     const cutout = plain ? null : await removeBackground(photo, settingsRef)
