@@ -123,21 +123,45 @@ export async function normalizeCutout(blob: Blob): Promise<Blob> {
     octx.fillRect(0, 0, OUT, OUT)
     octx.imageSmoothingQuality = 'high'
     octx.drawImage(cv, cx0, cy0, cw, ch, (OUT - dw) / 2, (OUT - dh) / 2, dw, dh)
-    // 背景强制纯白：Seedream 常留淡灰雾/浅灰方块，把浅色中性像素拉到纯白；
-    // 只清"接近灰白"的（通道差小），彩色/粉色等浅色衣物不受影响
+    // 只清和画布边缘连通的近白中性像素（背景灰雾/灰块），衣服内部的高光不动；阈值收紧到通道差≤6，浅粉/米色衣物不会被刷白
     const odata = octx.getImageData(0, 0, OUT, OUT)
     const px = odata.data
-    for (let i = 0; i < px.length; i += 4) {
+    const visited = new Uint8Array(OUT * OUT)
+    const queue = new Int32Array(OUT * OUT)
+    let head = 0
+    let tail = 0
+    const enqueue = (index: number) => {
+      if (visited[index]) return
+      const i = index * 4
       const r = px[i]
       const g = px[i + 1]
       const b = px[i + 2]
-      const mn = Math.min(r, g, b)
-      const mx = Math.max(r, g, b)
-      if (mn > 218 && mx - mn < 18) {
-        px[i] = 255
-        px[i + 1] = 255
-        px[i + 2] = 255
+      const min = Math.min(r, g, b)
+      const max = Math.max(r, g, b)
+      if (min > 222 && max - min <= 6) {
+        visited[index] = 1
+        queue[tail++] = index
       }
+    }
+    for (let x = 0; x < OUT; x++) {
+      enqueue(x)
+      enqueue((OUT - 1) * OUT + x)
+    }
+    for (let y = 0; y < OUT; y++) {
+      enqueue(y * OUT)
+      enqueue(y * OUT + OUT - 1)
+    }
+    while (head < tail) {
+      const index = queue[head++]
+      const i = index * 4
+      px[i] = 255
+      px[i + 1] = 255
+      px[i + 2] = 255
+      const x = index % OUT
+      if (x > 0) enqueue(index - 1)
+      if (x < OUT - 1) enqueue(index + 1)
+      if (index >= OUT) enqueue(index - OUT)
+      if (index < OUT * (OUT - 1)) enqueue(index + OUT)
     }
     octx.putImageData(odata, 0, 0)
     return await new Promise<Blob>((res, rej) =>

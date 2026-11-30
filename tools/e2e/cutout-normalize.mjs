@@ -83,6 +83,16 @@ await page.evaluate(async () => {
     g.fillStyle = '#f80'; g.fillRect(100, 100, 200, 200)
     c.toBlob(res, 'image/png')
   })
+  const paleCutout = await new Promise((res) => {
+    const c = document.createElement('canvas')
+    c.width = c.height = 1024
+    const g = c.getContext('2d')
+    g.fillStyle = 'rgb(240,240,244)'; g.fillRect(0, 0, 1024, 1024)
+    g.fillStyle = 'rgb(240,215,222)'; g.fillRect(220, 200, 584, 624)
+    g.fillStyle = 'rgb(246,243,245)'; g.fillRect(300, 300, 120, 120)
+    g.fillStyle = 'rgb(250,250,250)'; g.fillRect(600, 620, 120, 120)
+    c.toBlob(res, 'image/png')
+  })
   const db = await new Promise((res, rej) => {
     const q = indexedDB.open('wardrobe')
     q.onsuccess = () => res(q.result)
@@ -100,6 +110,11 @@ await page.evaluate(async () => {
       category: 'shoes', season: '夏', colors: [], styles: [],
       createdAt: Date.now(), wearCount: 0,
     })
+    tx.objectStore('items').put({
+      id: 'norm-3', photo: paleCutout, originalPhoto: plain,
+      category: 'top', season: '春秋', colors: ['粉'], styles: [],
+      createdAt: Date.now() + 1, wearCount: 0,
+    })
     tx.objectStore('settings').put({ key: 'main', value: {} })
     tx.oncomplete = res
     tx.onerror = () => rej(tx.error)
@@ -112,12 +127,18 @@ const readState = () =>
     const db = await new Promise((res) => { const q = indexedDB.open('wardrobe'); q.onsuccess = () => res(q.result) })
     const tx = db.transaction(['items', 'settings'])
     const get = (store, key) => new Promise((res) => { const q = tx.objectStore(store).get(key); q.onsuccess = () => res(q.result) })
-    const [s1, s2, settings] = await Promise.all([get('items', 'norm-1'), get('items', 'norm-2'), get('settings', 'main')])
+    const [s1, s2, s3, settings] = await Promise.all([
+      get('items', 'norm-1'),
+      get('items', 'norm-2'),
+      get('items', 'norm-3'),
+      get('settings', 'main'),
+    ])
     db.close()
     return {
       p1: s1?.photo?.size ?? 0,
       o1: s1?.originalPhoto?.size ?? 0,
       p2: s2?.photo?.size ?? 0,
+      p3: s3?.photo?.size ?? 0,
       cutoutNorm: !!settings?.value?.cutoutNorm,
     }
   })
@@ -177,6 +198,38 @@ const geo = await page.evaluate(async () => {
 check('输出为 1024×1024 正方形', geo.size === '1024×1024', geo.size)
 check('衣服居中（中心 ≈ 512,512）', Math.abs(geo.centerX - 512) < 30 && Math.abs(geo.centerY - 512) < 30, `(${geo.centerX}, ${geo.centerY})`)
 check('衣服本体最长边占画布约 75%（各衣服比例一致）', Number(geo.ratio) > 0.7 && Number(geo.ratio) < 0.8, `ratio=${geo.ratio} maxSide=${geo.maxSide}`)
+
+const palePixels = await page.evaluate(async () => {
+  const db = await new Promise((res) => { const q = indexedDB.open('wardrobe'); q.onsuccess = () => res(q.result) })
+  const item = await new Promise((res) => {
+    const q = db.transaction('items').objectStore('items').get('norm-3')
+    q.onsuccess = () => res(q.result)
+  })
+  db.close()
+  const bmp = await createImageBitmap(item.photo)
+  const cv = document.createElement('canvas')
+  cv.width = bmp.width
+  cv.height = bmp.height
+  const ctx = cv.getContext('2d', { willReadFrequently: true })
+  ctx.drawImage(bmp, 0, 0)
+  const sample = (x, y) => Array.from(ctx.getImageData(x, y, 1, 1).data.slice(0, 3))
+  const result = {
+    size: `${bmp.width}×${bmp.height}`,
+    corner: sample(0, 0),
+    borderBackground: sample(166, 166),
+    pinkBody: sample(502, 502),
+    highlight: sample(385, 385),
+    neutralPatch: sample(636, 653),
+  }
+  bmp.close()
+  return result
+})
+check('浅色测试衣物输出为 1024×1024', palePixels.size === '1024×1024', palePixels.size)
+check('结果角点背景为白色', palePixels.corner.every((channel) => channel >= 253), palePixels.corner.join(','))
+check('与边缘连通的灰雾背景被清白', palePixels.borderBackground.every((channel) => channel >= 253), palePixels.borderBackground.join(','))
+check('衣服内孤立的高光没有被刷成纯白', palePixels.highlight.some((channel) => channel <= 249), palePixels.highlight.join(','))
+check('衣服内隔离的近白中性块没有被刷成纯白', palePixels.neutralPatch.some((channel) => channel < 255), palePixels.neutralPatch.join(','))
+check('浅粉衣身保持粉色', palePixels.pinkBody[0] - palePixels.pinkBody[1] >= 15, palePixels.pinkBody.join(','))
 
 // ---------- 幂等：再打开不重复整理 ----------
 await page.reload({ waitUntil: 'networkidle0' })
