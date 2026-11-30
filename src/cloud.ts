@@ -247,6 +247,19 @@ export async function cloudBackup(
   }
 }
 
+/** 恢复前先摸个底：云端这个成员有多少条、本机有多少条已同步 */
+export async function cloudPeek(s: Settings, code: string, memberId: string, localKeys: Set<string>): Promise<{ remote: number; synced: number }> {
+  const remote = (await call(s, `${cloudBase(s)}/${code}`)) as { items: { id: string; hash: string }[] }
+  const cached = loadHashes(memberId)
+  const entries = remote.items.filter((r) => !r.id.startsWith('meta_') && inScope(memberId, r.id))
+  let synced = 0
+  for (const r of entries) {
+    const bareId = r.id.startsWith(MEMBER_PREFIX) ? r.id.slice(r.id.indexOf('__') + 2) : r.id
+    if (localKeys.has(bareId) && cached[r.id]?.h === r.hash) synced++
+  }
+  return { remote: entries.length, synced }
+}
+
 /** 云恢复：按取件码逐件拉回，每件到手立刻交给回调写库（不在内存里攒）；老备份只有衣服也能恢复 */
 export async function cloudRestore(
   s: Settings,
