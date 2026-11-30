@@ -22,9 +22,12 @@ const VALID_CATEGORIES: Category[] = [
 ]
 const VALID_SEASONS: Season[] = ['夏', '春秋', '冬']
 
-/** 默认识别模型：lite 价格是 pro 的 1/9，识图够用；解析失败/返回非法时自动降级重试 pro */
+/** 默认识图模型：豆包 seed-2.1-lite */
 const DEFAULT_MODEL = 'doubao-seed-2.1-lite'
-const FALLBACK_MODEL = 'doubao-seed-2.1-pro'
+/** lite 结果不合格时用 deepseek-v4.1-flash 重试一次；抵扣系数 0.75，远低于 pro 的 2.5 */
+const FALLBACK_MODEL = 'deepseek-v4.1-flash'
+
+class InvalidAiResult extends Error {}
 
 /** 识别提示词：标准色表 + 风格定义 + 忽略背景 + 连衣裙/下装辨析 + few-shot 示例 */
 const IDENTIFY_PROMPT = `你是电子衣柜的服装录入助手。照片里是一件待录入的衣物（可能挂在衣架或门后），请忽略背景（门、衣架、地板、人等），只描述衣物本身。只输出一个 JSON 对象，不要输出任何其他文字、解释或 markdown。
@@ -105,8 +108,8 @@ export async function identifyClothing(photo: Blob, s: Settings): Promise<AiGues
   const image = await blobToDataUrl(await downscaleForAi(photo))
   try {
     return await identifyWith(image, DEFAULT_MODEL, s)
-  } catch {
-    // lite 返回非法/解析失败时降级到 pro 重试一次，疑难图不丢准
+  } catch (e) {
+    if (!(e instanceof InvalidAiResult)) throw e
     return identifyWith(image, FALLBACK_MODEL, s)
   }
 }
@@ -157,12 +160,12 @@ async function identifyWith(image: string, model: string, s: Settings): Promise<
   const data = await resp.json()
   const text: string = data?.choices?.[0]?.message?.content ?? ''
   const m = text.match(/\{[\s\S]*\}/)
-  if (!m) throw new Error('AI 没有返回可解析的结果')
+  if (!m) throw new InvalidAiResult('AI 没有返回可解析的结果')
   let raw: Record<string, unknown>
   try {
     raw = JSON.parse(m[0])
   } catch {
-    throw new Error('AI 返回的结果格式不对')
+    throw new InvalidAiResult('AI 返回的结果格式不对')
   }
   {
     // 白名单校验：非法 category/season 丢弃；styles/colors 过滤到约定词表，
@@ -186,8 +189,8 @@ async function identifyWith(image: string, model: string, s: Settings): Promise<
     }
     if (raw.brand) guess.brand = String(raw.brand)
     if (raw.material) guess.material = String(raw.material)
-    // 一个有效字段都没有等于没识别出来：抛错让默认 lite 降级到 pro 重试
-    if (!Object.keys(guess).length) throw new Error('AI 返回的字段都不可用')
+    // 一个有效字段都没有等于没识别出来：让默认 lite 使用备用模型重试
+    if (!Object.keys(guess).length) throw new InvalidAiResult('AI 返回的字段都不可用')
     return guess
   }
 }

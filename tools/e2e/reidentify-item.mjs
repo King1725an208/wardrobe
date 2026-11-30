@@ -1,8 +1,8 @@
 /**
  * 编辑页「重新识别」（单件、覆盖模式）端到端测试（真实 Chrome，无头模式）
  *
- * 本地桩 server 模拟方舟 chat/completions：返回固定识别结果
- * {category:'bottom', colors:['黑'], styles:['运动'], season:'冬', brand:'Nike', material:'尼龙'}。
+ * 本地桩 server 模拟方舟 chat/completions：lite 首次返回不可解析内容，备用模型返回固定识别结果；
+ * 后续返回配额错误，验证不触发模型兜底。
  *
  * 断言：
  * 1) 编辑页有「重新识别」入口，点击后走后台队列（overwrite）；
@@ -35,6 +35,7 @@ function check(name, ok, detail = '') {
 
 // ---------- 桩：方舟 chat/completions ----------
 let chatCalls = 0
+const chatRequests = []
 const CORS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': '*',
@@ -47,17 +48,23 @@ const stub = createServer((req, res) => {
     res.end()
     return
   }
-  req.resume()
+  const chunks = []
+  req.on('data', (chunk) => chunks.push(chunk))
   req.on('end', () => {
     const headers = { ...CORS, 'Content-Type': 'application/json' }
     if (req.url?.endsWith('/chat/completions')) {
       chatCalls++
+      const request = JSON.parse(Buffer.concat(chunks).toString())
+      chatRequests.push({ model: request.model })
+      const response = chatCalls === 1
+        ? { status: 200, body: { choices: [{ message: { content: 'not JSON' } }] } }
+        : chatCalls === 2
+          ? { status: 200, body: { choices: [{ message: { content: '{"category":"bottom","colors":["黑"],"styles":["运动"],"season":"冬","brand":"Nike","material":"尼龙"}' } }] } }
+          : { status: 429, body: { error: { message: 'You have exceeded the daily usage quota...' } } }
       setTimeout(() => {
         try {
-          res.writeHead(200, headers)
-          res.end(JSON.stringify({
-            choices: [{ message: { content: '{"category":"bottom","colors":["黑"],"styles":["运动"],"season":"冬","brand":"Nike","material":"尼龙"}' } }],
-          }))
+          res.writeHead(response.status, headers)
+          res.end(JSON.stringify(response.body))
         } catch { /* 页面已刷新 */ }
       }, 800).unref()
       return
@@ -150,6 +157,14 @@ const readItem = () =>
     return item
   })
 
+const readTasks = () =>
+  page.evaluate(async () => {
+    const db = await new Promise((res) => { const q = indexedDB.open('wardrobe'); q.onsuccess = () => res(q.result) })
+    const tasks = await new Promise((res) => { const q = db.transaction('bgTasks').objectStore('bgTasks').getAll(); q.onsuccess = () => res(q.result) })
+    db.close()
+    return tasks
+  })
+
 // ---------- 衣柜页点卡片进编辑页 ----------
 await page.reload({ waitUntil: 'networkidle0' })
 await page.waitForSelector('xpath/.//button[contains(., "衣柜")]')
@@ -192,9 +207,36 @@ await page.waitForFunction(() => document.body.innerText.includes('我的衣柜'
 await new Promise((r) => setTimeout(r, 500))
 
 const it = await readItem()
-check('识别只调用 1 次', chatCalls === 1, `${chatCalls} 次`)
+check(
+  'lite 结果无法解析时仅再请求一次 deepseek-v4.1-flash',
+  chatRequests.length === 2 && chatRequests[0].model === 'doubao-seed-2.1-lite' && chatRequests[1].model === 'deepseek-v4.1-flash',
+  JSON.stringify(chatRequests),
+)
 check('IDB：分类/季节/颜色/风格/材质/品牌被覆盖', !!it && it.category === 'bottom' && it.season === '冬' && it.colors.join() === '黑' && it.styles.join() === '运动' && it.material === '尼龙' && it.brand === 'Nike', it ? JSON.stringify({ category: it.category, season: it.season, colors: it.colors, styles: it.styles, material: it.material, brand: it.brand }) : 'item missing')
 check('IDB：价格/备注/尺码/穿着次数保留', !!it && it.price === 199 && it.note === '手填备注' && it.size === 'M' && it.wearCount === 3)
+
+// ---------- 429 只保留 lite 失败任务，不换模型 ----------
+await page.click('xpath/.//button[contains(@class, "card-img")]')
+await page.waitForSelector('xpath/.//h1[contains(., "编辑衣服")]', { timeout: 10000 })
+await page.click('xpath/.//button[contains(., "重新识别")]')
+const errorDeadline = Date.now() + 10000
+let failedTask
+while (Date.now() < errorDeadline) {
+  failedTask = (await readTasks()).find((task) => task.itemId === 'item-1' && task.lastError)
+  if (failedTask) break
+  await new Promise((r) => setTimeout(r, 150))
+}
+check(
+  '429 配额错误保存在后台任务中',
+  !!failedTask && failedTask.tries === 1 && failedTask.lastError.includes('429') && failedTask.lastError.includes('You have exceeded the daily usage quota'),
+  failedTask ? `${failedTask.tries} 次 / ${failedTask.lastError}` : '未找到错误任务',
+)
+check(
+  'lite 返回 429 时不发备用模型请求',
+  chatRequests.length === 3 && chatRequests[2].model === 'doubao-seed-2.1-lite',
+  JSON.stringify(chatRequests),
+)
+check('任何识图请求都未使用 seed-2.1-pro', chatRequests.every((request) => request.model !== 'doubao-seed-2.1-pro'), JSON.stringify(chatRequests))
 
 await browser.close()
 stub.close()
