@@ -43,11 +43,21 @@ export async function addItem(item: NewItem): Promise<WardrobeItem> {
   return full
 }
 
-export async function updateItem(item: WardrobeItem): Promise<void> {
+export async function updateItem(item: WardrobeItem): Promise<WardrobeItem | null> {
   const d = await db()
   // 已删的不回写：清空衣柜后在飞的批量补抠任务完成时也不能把衣服写回来
-  if (!(await d.get('items', item.id))) return
-  await d.put('items', { ...item, updatedAt: Date.now() })
+  const existing = await d.get('items', item.id)
+  if (!existing) return null
+  const updated = {
+    ...item,
+    updatedAt: Math.max(
+      Date.now(),
+      (existing.updatedAt ?? existing.createdAt) + 1,
+      (item.updatedAt ?? item.createdAt) + 1,
+    ),
+  }
+  await d.put('items', updated)
+  return updated
 }
 
 export async function deleteItem(id: string): Promise<void> {
@@ -71,8 +81,19 @@ export async function getOutfitByDate(date: string): Promise<OutfitRecord | unde
   return (await db()).getFromIndex('outfits', 'date', date)
 }
 
-export async function saveOutfit(rec: OutfitRecord): Promise<void> {
-  await (await db()).put('outfits', { ...rec, updatedAt: Date.now() })
+export async function saveOutfit(rec: OutfitRecord): Promise<OutfitRecord> {
+  const d = await db()
+  const existing = await d.get('outfits', rec.id)
+  const updated = {
+    ...rec,
+    updatedAt: Math.max(
+      Date.now(),
+      (existing?.updatedAt ?? existing?.createdAt ?? rec.createdAt) + 1,
+      (rec.updatedAt ?? rec.createdAt) + 1,
+    ),
+  }
+  await d.put('outfits', updated)
+  return updated
 }
 
 /** 记录某天穿了哪些衣服，更新每件衣服的 wearCount / lastWornAt */

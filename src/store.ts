@@ -107,17 +107,17 @@ export const useStore = create<State>((set, get) => ({
     return full
   },
   update: async (item) => {
-    await db.updateItem(item)
-    set({ items: get().items.map((i) => (i.id === item.id ? item : i)) })
+    const updated = await db.updateItem(item)
+    if (updated) set({ items: get().items.map((i) => (i.id === updated.id ? updated : i)) })
   },
   remove: async (id) => {
     await db.deleteItem(id)
     set({ items: get().items.filter((i) => i.id !== id) })
   },
   saveOutfit: async (rec) => {
-    await db.saveOutfit(rec)
-    const outfits = get().outfits.filter((o) => o.id !== rec.id)
-    set({ outfits: [rec, ...outfits].sort((a, b) => b.date.localeCompare(a.date)) })
+    const saved = await db.saveOutfit(rec)
+    const outfits = get().outfits.filter((o) => o.id !== saved.id)
+    set({ outfits: [saved, ...outfits].sort((a, b) => b.date.localeCompare(a.date)) })
   },
   saveSettings: async (patch) => {
     const s = { ...get().settings, ...patch }

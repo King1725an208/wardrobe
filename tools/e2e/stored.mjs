@@ -9,6 +9,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const DIST = path.resolve(ROOT, 'dist')
 const CHROME = process.env.CHROME_PATH || '/usr/bin/google-chrome'
 const SHOT_DIR = process.env.SHOT_DIR
+const cloud = new Map()
 if (SHOT_DIR) await mkdir(SHOT_DIR, { recursive: true })
 
 const TYPES = {
@@ -95,6 +96,39 @@ try {
         body: '{"days":[]}',
       })
     }
+    if (url.includes('/api/backup/')) {
+      const parsed = new globalThis.URL(url)
+      const corsHeaders = {
+        'access-control-allow-origin': '*',
+        'access-control-allow-methods': 'GET,PUT,DELETE,OPTIONS',
+        'access-control-allow-headers': 'Authorization,Content-Type',
+        'content-type': 'application/json',
+      }
+      if (request.method() === 'OPTIONS') {
+        return request.respond({ status: 200, headers: corsHeaders, body: '{}' })
+      }
+      const marker = '/items/'
+      if (!parsed.pathname.includes(marker)) {
+        const items = [...cloud].map(([id, value]) => ({ id, hash: value.hash }))
+        return request.respond({ status: 200, headers: corsHeaders, body: JSON.stringify({ items }) })
+      }
+      const segment = decodeURIComponent(parsed.pathname.slice(parsed.pathname.lastIndexOf(marker) + marker.length))
+      const [id, hash] = segment.split('__')
+      if (request.method() === 'PUT') {
+        cloud.set(id, { hash, body: JSON.parse(request.postData() ?? 'null') })
+        return request.respond({ status: 200, headers: corsHeaders, body: '{}' })
+      }
+      if (request.method() === 'DELETE') {
+        cloud.delete(id)
+        return request.respond({ status: 200, headers: corsHeaders, body: '{}' })
+      }
+      const entry = cloud.get(id)
+      return request.respond({
+        status: entry ? 200 : 404,
+        headers: corsHeaders,
+        body: JSON.stringify(entry?.body ?? { error: 'missing' }),
+      })
+    }
     return request.continue()
   })
 
@@ -130,6 +164,7 @@ try {
       styles: ['通勤'],
       brand: `合成衣物${index + 1}`,
       createdAt: now - index,
+      updatedAt: now - index - 1000,
       wearCount: 0,
     })))
     const db = await new Promise((resolve, reject) => {
@@ -145,6 +180,7 @@ try {
         value: {
           members: [{ id: 'me', name: '我' }, { id: 'test-b', name: '成员B' }],
           currentMember: 'me',
+          doubaoApiKey: 'synthetic-e2e-key',
           autoBackup: false,
           removeBg: false,
         },
@@ -179,6 +215,13 @@ try {
     if (SHOT_DIR) await page.screenshot({ path: path.join(SHOT_DIR, name), fullPage: true })
   }
 
+  await page.click('.tabbar button:nth-child(4)')
+  await clickText('☁️ 云备份')
+  await page.waitForFunction(() => document.querySelector('.page')?.innerText.includes('云备份完成'))
+  ok(!cloud.get('detail-item')?.body?.stored, '云备份基线已上传未收纳衣物')
+  await page.click('.tabbar button:nth-child(1)')
+  await page.waitForSelector('.member-heading h1')
+
   await page.click('.card[data-item-id="detail-item"] .card-img')
   await page.waitForSelector('.page button.link')
   await clickText('📦 收纳（换季收起）')
@@ -197,6 +240,13 @@ try {
   const detailItem = await readItem('detail-item')
   const headerDetail = await page.$eval('.member-heading h1 .muted', (element) => element.innerText)
   ok(!!detailItem.stored && detailItem.note === '收纳后修改的备注', '详情页收纳后保存备注仍保留收纳状态')
+  await page.click('.tabbar button:nth-child(4)')
+  await clickText('☁️ 云备份')
+  await page.waitForFunction(() => document.querySelector('.page')?.innerText.includes('云备份完成'))
+  const backedUpDetail = cloud.get('detail-item')?.body
+  ok(backedUpDetail?.stored && backedUpDetail?.note === '收纳后修改的备注', '更新收纳状态后云备份上传了新版本')
+  await page.click('.tabbar button:nth-child(1)')
+  await page.waitForSelector('.member-heading h1')
   ok(!await page.$('.card[data-item-id="detail-item"]') && headerDetail.includes('收纳 1 件'), '收纳衣物默认隐藏且衣柜显示收纳数量', headerDetail)
   const storedToggleText = await page.$eval('.filters button', (button) => button.innerText)
   ok(storedToggleText === '含收纳（1）', '出现含收纳筛选开关', storedToggleText)
