@@ -130,6 +130,7 @@ export interface WardrobeItem {
   wearCount: number
   manualWearLevel?: WearLevel
   ownerId?: string
+  stored?: boolean // 已收纳（换季收起）：衣柜默认隐藏、不参与推荐/选衣
   // 预留云同步字段
   userId?: string
   syncedAt?: number

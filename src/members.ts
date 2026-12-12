@@ -14,6 +14,7 @@ export const currentMemberId = (s: Settings): string => {
 }
 
 export const ownerOf = (x: { ownerId?: string }): string => x.ownerId ?? DEFAULT_MEMBER_ID
+export const isStored = (item: WardrobeItem): boolean => !!item.stored
 export const avatarOf = (m: Member): string => m.name.slice(-1)
 export const memberColor = (index: number): string => COLORS[index % COLORS.length]
 

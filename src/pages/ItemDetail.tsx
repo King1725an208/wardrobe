@@ -8,7 +8,7 @@ import { useBlobUrl } from '../useBlobUrl'
 import ItemForm from '../components/ItemForm'
 import { draftFromItem, draftToFields, type Draft } from '../draft'
 import { normalizePhotoFile } from '../photoFile'
-import { avatarOf, memberColor, membersOf, ownerOf, useMemberOutfits } from '../members'
+import { avatarOf, isStored, memberColor, membersOf, ownerOf, useMemberOutfits } from '../members'
 
 function EditItem({ item, onDone }: { item: WardrobeItem; onDone: () => void }) {
   const { settings, update, remove } = useStore()
@@ -143,6 +143,7 @@ function EditItem({ item, onDone }: { item: WardrobeItem; onDone: () => void }) 
         ...latest,
         ...draftToFields(draft),
         manualWearLevel: manualLv,
+        stored: latest.stored,
         photo: photoChanged ? photo : latest.photo,
         originalPhoto: photoChanged ? original : latest.originalPhoto,
       })
@@ -161,6 +162,11 @@ function EditItem({ item, onDone }: { item: WardrobeItem; onDone: () => void }) 
   const changeOwner = async (ownerId: string) => {
     const latest = useStore.getState().items.find((x) => x.id === item.id)
     if (latest) await update({ ...latest, ownerId })
+  }
+
+  const toggleStored = async () => {
+    const latest = useStore.getState().items.find((x) => x.id === item.id)
+    if (latest) await update({ ...latest, stored: isStored(latest) ? undefined : true })
   }
 
   return (
@@ -207,6 +213,9 @@ function EditItem({ item, onDone }: { item: WardrobeItem; onDone: () => void }) 
           </div>
         </>
       )}
+      <button className="link muted" onClick={() => void toggleStored()}>
+        {isStored(item) ? '已收纳 · 取出放回衣柜' : '📦 收纳（换季收起）'}
+      </button>
       <ItemForm value={draft} onChange={setDraft} />
 
       <label>常穿度（当前：{lvLabel(effective)}{manualLv ? ' · 手动' : ' · 自动'}）</label>
