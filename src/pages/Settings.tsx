@@ -115,7 +115,9 @@ export default function SettingsPage() {
           if (!existing.has(it.id)) added++
           await bulkPutItems([it])
         },
-        saveOutfit,
+        async (outfit) => {
+          await saveOutfit(outfit)
+        },
         (d, t, label) => setCloudMsg(`${label} ${d}/${t}`),
         async (remoteMembers) => {
           membersFromBackup = remoteMembers
