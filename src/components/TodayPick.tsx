@@ -523,7 +523,10 @@ export default function TodayPick({
               {storedCandidates.length > 0 && (
                 <button
                   className="link muted stored-picker-toggle"
-                  onClick={() => setShowStoredIn((show) => !show)}
+                  onClick={() => {
+                    if (showStoredIn) setOpenSub(undefined)
+                    setShowStoredIn(!showStoredIn)
+                  }}
                 >
                   {showStoredIn ? '隐藏收纳的' : `显示收纳的 ${storedCandidates.length} 件`}
                 </button>
