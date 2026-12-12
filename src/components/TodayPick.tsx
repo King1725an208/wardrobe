@@ -352,8 +352,15 @@ export default function TodayPick({
     return !!item && groupOf(item.category) === cat
   })
   const layerItems = (cat: Category) => layerIds(cat).map((id) => items.find((i) => i.id === id)).filter((i): i is WardrobeItem => !!i)
-  const canAddLayer = (cat: Category) =>
-    layerIds(groupOf(cat)).length < (LAYER_MAX[groupOf(cat)] ?? 0) && !!rows.find((r) => r.cat === groupOf(cat))?.list.some((i) => !ids.includes(i.id))
+  const canAddLayer = (cat: Category) => {
+    const group = groupOf(cat)
+    if (layerIds(group).length >= (LAYER_MAX[group] ?? 0)) return false
+    const hasActiveCandidate = rows.find((r) => r.cat === group)?.list.some((item) => !ids.includes(item.id))
+    const hasStoredCandidate = memberItems.some(
+      (item) => isStored(item) && groupOf(item.category) === group && !ids.includes(item.id),
+    )
+    return !!hasActiveCandidate || hasStoredCandidate
+  }
   // －：减一件，去掉最后加的那件（单卡模式）
   const removeLast = (cat: Category) => {
     const layer = layerIds(cat)

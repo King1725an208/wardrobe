@@ -154,6 +154,7 @@ try {
       { id: 'summer-other', category: 'bottom', season: '夏', color: '#357', ownerId: 'test-b' },
       { id: 'bottom-stored', category: 'bottom', season: '春秋', color: '#975' },
       { id: 'active-top', category: 'top', season: '春秋', color: '#555' },
+      { id: 'stored-dress', category: 'dress', subtype: 'knit', season: '春秋', color: '#754' },
     ]
     const now = Date.now()
     const items = await Promise.all(specs.map(async (spec, index) => ({
@@ -173,8 +174,18 @@ try {
       request.onerror = () => reject(request.error)
     })
     await new Promise((resolve, reject) => {
-      const tx = db.transaction(['items', 'settings'], 'readwrite')
+      const today = new Date()
+      const todayDate = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
+      const tx = db.transaction(['items', 'outfits', 'settings'], 'readwrite')
       items.forEach((item) => tx.objectStore('items').put(item))
+      tx.objectStore('outfits').put({
+        id: 'stored-layer-today',
+        date: todayDate,
+        itemIds: ['detail-item'],
+        createdAt: now - 100,
+        updatedAt: now - 50,
+        ownerId: 'me',
+      })
       tx.objectStore('settings').put({
         key: 'main',
         value: {
@@ -345,6 +356,13 @@ try {
   ok(!summerOther.stored, '批量换季收纳不影响另一成员的同季衣物')
   await clickText('关闭')
 
+  for (const id of ['active-top', 'stored-dress']) {
+    await page.click(`.card[data-item-id="${id}"] .card-img`)
+    await clickText('📦 收纳（换季收起）')
+    await page.click('.page button.back')
+    await page.waitForFunction((itemId) => !document.querySelector(`.card[data-item-id="${itemId}"]`), {}, id)
+  }
+
   await page.click('.card[data-item-id="bottom-stored"] .card-img')
   await clickText('📦 收纳（换季收起）')
   await page.click('.page button.back')
@@ -354,6 +372,30 @@ try {
 
   await page.click('.tabbar button:nth-child(2)')
   await page.waitForSelector('.page .rec')
+  await page.waitForSelector('.outfit-card[data-cat="top"]')
+  const topAdd = await page.$('.outfit-card[data-cat="top"] .oc-step[data-act="add"]')
+  ok(!!topAdd && !(await topAdd.evaluate((button) => button.disabled)), '仅有收纳上衣/连衣裙候选时仍可加层')
+  await topAdd.click()
+  await page.waitForSelector('.outfit-card.open[data-cat="top"] .stored-picker-toggle')
+  await page.click('.stored-picker-toggle')
+  await page.click('.outfit-card.open[data-cat="top"] [data-sub="__dress"]')
+  await page.waitForSelector('.outfit-card.open[data-cat="top"] .pick-option[data-id="stored-dress"]')
+  await page.click('.outfit-card.open[data-cat="top"] .stored-picker-toggle')
+  await page.waitForFunction(() => (
+    !document.querySelector('.outfit-card.open[data-cat="top"] .sub-back') &&
+    !document.querySelector('.outfit-card.open[data-cat="top"] .pick-option[data-id="stored-dress"]')
+  ))
+  ok(true, '隐藏收纳时退出已空的连衣裙子类')
+  await page.click('.outfit-card.open[data-cat="top"] .stored-picker-toggle')
+  await page.click('.outfit-card.open[data-cat="top"] [data-sub="__dress"]')
+  await page.click('.outfit-card.open[data-cat="top"] .pick-option[data-id="stored-dress"]')
+  await page.waitForFunction(() => {
+    const ids = document.querySelector('.top-slots[data-cat="top"]')?.dataset.ids.split(' ') ?? []
+    return ids.includes('detail-item') && ids.includes('stored-dress')
+  })
+  ok(true, '加一层时可选收纳连衣裙并保留原上衣')
+  await page.$$eval('.top-slots[data-cat="top"] .top-slot:not(.add) .ts-rm', (buttons) => buttons.at(-1)?.click())
+  await page.waitForFunction(() => document.querySelector('.outfit-card[data-cat="top"]')?.dataset.ids === 'detail-item')
   await page.waitForSelector('.outfit-card[data-cat="bottom"]')
   const bottomCardBefore = await page.$eval('.outfit-card[data-cat="bottom"]', (card) => card.dataset.ids)
   ok(!bottomCardBefore.includes('bottom-stored'), '收纳中的下装不会进入今日推荐')
