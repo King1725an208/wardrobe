@@ -4,7 +4,7 @@ import { useBlobUrl } from '../useBlobUrl'
 import { wearLevel } from '../frequency'
 import { normalizePhotoFile } from '../photoFile'
 import { CATEGORIES, SUBTYPES, subtypeLabel, WEAR_LEVELS } from '../types'
-import { useMemberItems } from '../members'
+import { isStored, useMemberItems } from '../members'
 import type { Category, OutfitRecord, WardrobeItem } from '../types'
 import { compose, missingHint, rank, reasonsFor, recIds, SLOT_ORDER, type Rec, type RecCtx, type Slot } from '../recommend'
 
@@ -137,6 +137,7 @@ function PickOption({ item, on, disabled, onTap }: { item: WardrobeItem; on: boo
     <button className={`pick-option ${on ? 'on' : ''}`} data-id={item.id} disabled={disabled} onClick={() => onTap(item)}>
       <span className="po-img">
         {url && <img src={url} alt="" />}
+        {isStored(item) && <span className="stored-badge">已收纳</span>}
         {on && <span className="tick">✓</span>}
         {lv && lv !== 'often' && <span className={`badge lv-${lv}`}>{WEAR_LEVELS.find((w) => w.key === lv)?.label}</span>}
       </span>
@@ -150,7 +151,12 @@ function PickOption({ item, on, disabled, onTap }: { item: WardrobeItem; on: boo
 
 function SubThumb({ item }: { item: WardrobeItem }) {
   const url = useBlobUrl(item.photo)
-  return <span className="sub-thumb">{url && <img src={url} alt="" />}</span>
+  return (
+    <span className="sub-thumb">
+      {url && <img src={url} alt="" />}
+      {isStored(item) && <span className="stored-badge">已收纳</span>}
+    </span>
+  )
 }
 
 /** 叠穿：一层一张小卡，可单独换/减，末尾一张 ＋ 空卡 */
@@ -235,6 +241,7 @@ export default function TodayPick({
   onClose?: () => void
 }) {
   const memberItems = useMemberItems()
+  const activeItems = useMemo(() => memberItems.filter((item) => !isStored(item)), [memberItems])
   const allItems = useStore((s) => s.items)
   const items = useMemo(() => {
     const memberItemIds = new Set(memberItems.map((item) => item.id))
@@ -249,12 +256,13 @@ export default function TodayPick({
   const [sel, setSel] = useState<string[] | null>(null) // null = 跟着推荐/今天的记录
   const [openCat, setOpenCat] = useState<Category | null>(null) // 方案C：当前展开换衣的分类
   const [openSub, setOpenSub] = useState<string | undefined>(undefined) // 展开态里点进的子类
+  const [showStoredIn, setShowStoredIn] = useState(false)
   const [editSlot, setEditSlot] = useState<number | 'add' | null>(null) // 上衣叠穿：正在选哪一层（'add' = 加一层）
   const [note, setNote] = useState(existing?.note ?? '')
   const [busy, setBusy] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
   const photoUrl = useBlobUrl(existing?.photo)
-  const rk = useMemo(() => rank(memberItems, ctx, seed), [memberItems, ctx, seed])
+  const rk = useMemo(() => rank(activeItems, ctx, seed), [activeItems, ctx, seed])
   const base = useMemo(() => compose(rk, ctx, seed, avoid), [rk, ctx, seed, avoid])
   const worn = existing?.itemIds
   // 推荐（或今天记下的）那几件，排在候选最前面
@@ -274,7 +282,7 @@ export default function TodayPick({
             : (SLOT_ORDER as string[]).includes(cat)
               ? rk.bySlot[cat as Slot]
               : []
-        const list = [...ranked, ...memberItems.filter((i) => groupOf(i.category) === cat && !ranked.includes(i))]
+        const list = [...ranked, ...activeItems.filter((i) => groupOf(i.category) === cat && !ranked.includes(i))]
         const ordered = [...list.filter((i) => anchor.includes(i.id)), ...list.filter((i) => !anchor.includes(i.id))]
         const picked = ids
           .map((id) => items.find((item) => item.id === id))
@@ -284,11 +292,15 @@ export default function TodayPick({
           list: [...picked.filter((item) => !ordered.some((candidate) => candidate.id === item.id)), ...ordered],
           picked,
         }
-      }).filter((r) => r.list.length > 0 || r.picked.length > 0),
-    [memberItems, items, rk, anchor, ids],
+      }).filter((r) =>
+        r.list.length > 0 ||
+        r.picked.length > 0 ||
+        memberItems.some((item) => isStored(item) && groupOf(item.category) === r.cat)
+      ),
+    [activeItems, memberItems, items, rk, anchor, ids],
   )
 
-  if (!memberItems.length && !existing && mode === 'today') return <div className="rec rec-empty">👗 {missingHint(memberItems, ctx)}</div>
+  if (!memberItems.length && !existing && mode === 'today') return <div className="rec rec-empty">👗 {missingHint(activeItems, ctx)}</div>
 
   const slots: Rec['slots'] = {}
   for (const id of ids) {
@@ -313,6 +325,7 @@ export default function TodayPick({
     setSel(null)
     setOpenCat(null)
     setOpenSub(undefined)
+    setShowStoredIn(false)
     setEditSlot(null)
   }
   const wear = () => run(async () => {
@@ -339,8 +352,15 @@ export default function TodayPick({
     return !!item && groupOf(item.category) === cat
   })
   const layerItems = (cat: Category) => layerIds(cat).map((id) => items.find((i) => i.id === id)).filter((i): i is WardrobeItem => !!i)
-  const canAddLayer = (cat: Category) =>
-    layerIds(groupOf(cat)).length < (LAYER_MAX[groupOf(cat)] ?? 0) && !!rows.find((r) => r.cat === groupOf(cat))?.list.some((i) => !ids.includes(i.id))
+  const canAddLayer = (cat: Category) => {
+    const group = groupOf(cat)
+    if (layerIds(group).length >= (LAYER_MAX[group] ?? 0)) return false
+    const hasActiveCandidate = rows.find((r) => r.cat === group)?.list.some((item) => !ids.includes(item.id))
+    const hasStoredCandidate = memberItems.some(
+      (item) => isStored(item) && groupOf(item.category) === group && !ids.includes(item.id),
+    )
+    return !!hasActiveCandidate || hasStoredCandidate
+  }
   // －：减一件，去掉最后加的那件（单卡模式）
   const removeLast = (cat: Category) => {
     const layer = layerIds(cat)
@@ -350,12 +370,14 @@ export default function TodayPick({
   const closePick = () => {
     setOpenCat(null)
     setOpenSub(undefined)
+    setShowStoredIn(false)
     setEditSlot(null)
   }
   const openRow = (cat: Category, slot: number | 'add' | null = null) => {
     setEditSlot(isLayer(groupOf(cat)) ? slot : null)
     setOpenCat(cat)
     setOpenSub(undefined)
+    setShowStoredIn(false)
   }
   // 按「层」选：替换第 slot 层，或 add 加一层；选完收起
   const assignLayer = (cat: Category, slot: number | 'add', it: WardrobeItem) => {
@@ -395,11 +417,23 @@ export default function TodayPick({
     if (group !== 'accessory' && group !== 'top') {
       setOpenCat(null)
       setOpenSub(undefined)
+      setShowStoredIn(false)
     }
   }
 
   const slotOnId = typeof editSlot === 'number' && openCat && isLayer(groupOf(openCat)) ? (layerIds(openCat)[editSlot] ?? null) : null
   const open = rows.find((r) => r.cat === openCat)
+  const storedCandidates = open
+    ? memberItems.filter((item) => isStored(item) && groupOf(item.category) === open.cat)
+    : []
+  const openList = open
+    ? [
+        ...open.list,
+        ...(showStoredIn
+          ? storedCandidates.filter((item) => !open.list.some((candidate) => candidate.id === item.id))
+          : []),
+      ]
+    : []
   const memberIds = new Set(memberItems.map((item) => item.id))
   // 子类格子只按当前成员的衣服分组；已选但移走的衣服不进子类、直接在下面候选里可取消
   const subs: { key: string; label: string; list: WardrobeItem[] }[] = open
@@ -407,13 +441,13 @@ export default function TodayPick({
         ...(SUBTYPES[open.cat === 'top' ? 'top' : open.cat] ?? []).map((x) => ({
           key: x.key,
           label: x.label,
-          list: open.list.filter((i) => i.category === open.cat && i.subtype === x.key && memberIds.has(i.id)),
+          list: openList.filter((i) => i.category === open.cat && i.subtype === x.key && memberIds.has(i.id)),
         })),
         ...(open.cat === 'top'
           ? [{
               key: '__dress',
               label: '连衣裙',
-              list: open.list.filter((i) => i.category === 'dress' && memberIds.has(i.id)),
+              list: openList.filter((i) => i.category === 'dress' && memberIds.has(i.id)),
             }]
           : []),
       ].filter((x) => x.list.length > 0)
@@ -421,14 +455,14 @@ export default function TodayPick({
   const subIds = new Set(subs.flatMap((x) => x.list.map((i) => i.id)))
   const options = open
     ? openSub
-      ? open.list.filter((i) => (
+      ? openList.filter((i) => (
           open.cat === 'top' && openSub === '__dress'
             ? i.category === 'dress'
             : i.category === open.cat && i.subtype === openSub
         ) && memberIds.has(i.id))
       : subs.length
-        ? open.list.filter((i) => !subIds.has(i.id))
-        : open.list
+        ? openList.filter((i) => !subIds.has(i.id))
+        : openList
     : []
   // 叠穿选衣卡里「已穿、不能重复选」的候选：加一层=已穿的都不行；换某层=别的层已穿的不能再选
   const layerTaken = (it: WardrobeItem) => {
@@ -444,16 +478,21 @@ export default function TodayPick({
         <b>{mode === 'edit' ? '修改这天的穿搭' : '今天穿这套'}</b>
         <span className="muted">点卡片换衣服，品牌备注都写在图下面</span>
       </div>
-      {!base && mode === 'today' && <div className="muted">👗 {missingHint(memberItems, ctx)}</div>}
+      {!base && mode === 'today' && <div className="muted">👗 {missingHint(activeItems, ctx)}</div>}
 
       {rows.map((r) => {
-        const displayLabel = rowLabel(r.cat, r.list.some((item) => item.category === 'dress') || r.picked.some((item) => item.category === 'dress'))
+        const displayLabel = rowLabel(
+          r.cat,
+          r.list.some((item) => item.category === 'dress') ||
+            r.picked.some((item) => item.category === 'dress') ||
+            (r.cat === 'top' && openCat === 'top' && showStoredIn && storedCandidates.some((item) => item.category === 'dress')),
+        )
         if (openCat === r.cat) {
           return (
             <div className="outfit-card open" key={r.cat} data-cat={r.cat}>
               <div className="oc-bar">
                 <b>{displayLabel}{isLayer(groupOf(r.cat)) && r.picked.length > 1 ? ` · 已穿 ${r.picked.length} 件` : ''}</b>
-                <button className="oc-close" onClick={() => { setOpenCat(null); setOpenSub(undefined); setEditSlot(null) }}>‹ 收起</button>
+                <button className="oc-close" onClick={closePick}>‹ 收起</button>
               </div>
               {isLayer(groupOf(r.cat)) && r.picked.length >= (LAYER_MAX[groupOf(r.cat)] ?? Infinity) && <div className="oc-hint">最多叠穿 {LAYER_MAX[groupOf(r.cat)]} 件，{displayLabel}小卡上的 － 可以减一件</div>}
               {subs.length > 0 && !openSub && (
@@ -480,6 +519,17 @@ export default function TodayPick({
                     />
                   ))}
                 </div>
+              )}
+              {storedCandidates.length > 0 && (
+                <button
+                  className="link muted stored-picker-toggle"
+                  onClick={() => {
+                    if (showStoredIn) setOpenSub(undefined)
+                    setShowStoredIn(!showStoredIn)
+                  }}
+                >
+                  {showStoredIn ? '隐藏收纳的' : `显示收纳的 ${storedCandidates.length} 件`}
+                </button>
               )}
             </div>
           )

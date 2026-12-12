@@ -4,7 +4,7 @@ import { wearLevel } from '../frequency'
 import { removeBackground } from '../ai'
 import { findDuplicates } from '../dup'
 import { createPool } from '../pool'
-import { currentMemberId, membersOf, useMemberItems } from '../members'
+import { currentMemberId, isStored, membersOf, ownerOf, useMemberItems } from '../members'
 import MemberBar from '../components/MemberBar'
 import {
   CATEGORIES, MATERIALS, SEASONS, STANDARD_COLORS, STYLE_TAGS, SUBTYPES, WEAR_LEVELS,
@@ -58,7 +58,8 @@ function Card({
   return (
     <div className={`card ${selected ? 'move-selected' : ''}`} data-item-id={item.id}>
       <button className="card-img" onClick={() => onOpen(item.id)}>
-        {url ? <img src={url} alt="" /> : <div className="ph" />}
+        {url ? <img className={isStored(item) ? 'stored-photo' : ''} src={url} alt="" /> : <div className="ph" />}
+        {isStored(item) && <span className="stored-badge">已收纳</span>}
         {(bgPending || aiPending) && <span className="bg-pending">{bgPending ? '抠图中…' : '识图中…'}</span>}
       </button>
       <div className="card-info">
@@ -161,6 +162,7 @@ export default function Wardrobe({ onOpen }: { onOpen: (id: string) => void }) {
   const [lv, setLv] = useState<WearLevel | 'all' | 'none'>('all')
   const [q, setQ] = useState('')
   const [sort, setSort] = useState<'new' | 'worn' | 'price'>('new')
+  const [showStored, setShowStored] = useState(false)
   const [rawOnly, setRawOnly] = useState(false) // 只看待去背景的原图
   const [bgProg, setBgProg] = useState<{ done: number; total: number } | null>(null)
   const [bgMsg, setBgMsg] = useState('')
@@ -172,9 +174,16 @@ export default function Wardrobe({ onOpen }: { onOpen: (id: string) => void }) {
   const memberBgPending = bgPending.filter((id) => items.some((i) => i.id === id))
   const members = membersOf(settings)
   const memberId = currentMemberId(settings)
-  const [selMode, setSelMode] = useState<'move' | 'recut' | null>(null)
+  const storedItems = items.filter(isStored)
+  const [selMode, setSelMode] = useState<'move' | 'recut' | 'store' | null>(null)
   const [toolsOpen, setToolsOpen] = useState(false)
   const [selIds, setSelIds] = useState<string[]>([])
+  const [seasonPanel, setSeasonPanel] = useState(false)
+  const selectedItems = selIds
+    .map((id) => items.find((item) => item.id === id))
+    .filter((item): item is WardrobeItem => !!item)
+  const selectedStoredCount = selectedItems.filter(isStored).length
+  const selectedUnstoredCount = selectedItems.length - selectedStoredCount
 
   const filtered = useMemo(() => {
     // 查重结果视图：只按组序显示这些件，忽略其他筛选
@@ -182,7 +191,7 @@ export default function Wardrobe({ onOpen }: { onOpen: (id: string) => void }) {
       const byId = new Map(items.map((i) => [i.id, i]))
       return dupIds.map((id) => byId.get(id)).filter((i): i is WardrobeItem => !!i)
     }
-    let list = items
+    let list = showStored ? items : items.filter((i) => !isStored(i))
     if (cat !== 'all') list = list.filter((i) => i.category === cat)
     if (sub !== 'all') list = list.filter((i) => i.subtype === sub)
     if (rawOnly) list = list.filter((i) => !i.originalPhoto) // 没有原图备份 = 没去背景
@@ -204,7 +213,7 @@ export default function Wardrobe({ onOpen }: { onOpen: (id: string) => void }) {
       if (sort === 'price') return (b.price ?? 0) - (a.price ?? 0)
       return b.createdAt - a.createdAt
     })
-  }, [items, cat, sub, season, style, lv, q, sort, settings, rawOnly, dupIds])
+  }, [items, cat, sub, season, style, lv, q, sort, settings, rawOnly, dupIds, showStored])
 
   // 批量去背景：并发池(2) 调 Seedream（P2-3，比串行快一倍），成功后主图换成白底图、原图存进 originalPhoto
   const batchRemoveBg = async () => {
@@ -305,6 +314,42 @@ export default function Wardrobe({ onOpen }: { onOpen: (id: string) => void }) {
     setSelIds([])
   }
 
+  const setSelectedStored = async (stored: boolean) => {
+    let changed = 0
+    for (const id of selIds) {
+      const latest = useStore.getState().items.find((item) => item.id === id)
+      if (!latest || ownerOf(latest) !== memberId || isStored(latest) === stored) continue
+      await update({ ...latest, stored: stored ? true : undefined })
+      changed++
+    }
+    setSelMode(null)
+    setSelIds([])
+    setAiMsg(`已${stored ? '收纳' : '取出'} ${changed} 件`)
+  }
+
+  const setSeasonStored = async (targetSeason: string, stored: boolean) => {
+    const targets = items.filter((item) => item.season === targetSeason && isStored(item) !== stored)
+    if (!targets.length) return
+    const count = targets.length
+    const message = stored
+      ? `把「${targetSeason}」季的 ${count} 件衣服全部收纳？之后衣柜和选衣里默认不显示，可以随时取出。`
+      : `把「${targetSeason}」季的 ${count} 件衣服全部取出放回衣柜？`
+    if (!window.confirm(message)) return
+    let changed = 0
+    for (const target of targets) {
+      const latest = useStore.getState().items.find((item) => item.id === target.id)
+      if (
+        !latest ||
+        ownerOf(latest) !== memberId ||
+        latest.season !== targetSeason ||
+        isStored(latest) === stored
+      ) continue
+      await update({ ...latest, stored: stored ? true : undefined })
+      changed++
+    }
+    setAiMsg(`已${stored ? '收纳' : '取出'} ${changed} 件`)
+  }
+
   const recutSelected = async () => {
     const selectedIds = [...selIds]
     const n = selectedIds.length
@@ -328,7 +373,7 @@ export default function Wardrobe({ onOpen }: { onOpen: (id: string) => void }) {
     <div className="page">
       <MemberBar
         title={`${members.find((m) => m.id === memberId)?.name ?? '我'}的衣柜`}
-        detail={`${filtered.length} 件`}
+        detail={`${filtered.length} 件${storedItems.length > 0 && !showStored ? ` · 收纳 ${storedItems.length} 件` : ''}`}
         actions={(
         <div className="tool-wrap">
           <button
@@ -358,11 +403,34 @@ export default function Wardrobe({ onOpen }: { onOpen: (id: string) => void }) {
                       setToolsOpen(false)
                       setSelMode((mode) => mode === 'recut' ? null : 'recut')
                       setSelIds([])
+                      setSeasonPanel(false)
                     }}
                   >
                     {selMode === 'recut' ? '✓ 重新抠图' : '🪄 重新抠图'}
                   </button>
                 )}
+                <button
+                  className={selMode === 'store' ? 'on' : ''}
+                  onClick={() => {
+                    setToolsOpen(false)
+                    setSelMode((mode) => mode === 'store' ? null : 'store')
+                    setSelIds([])
+                    setSeasonPanel(false)
+                  }}
+                >
+                  {selMode === 'store' ? '✓ 收纳' : '📦 收纳'}
+                </button>
+                <button
+                  className={seasonPanel ? 'on' : ''}
+                  onClick={() => {
+                    setToolsOpen(false)
+                    setSeasonPanel((open) => !open)
+                    setSelMode(null)
+                    setSelIds([])
+                  }}
+                >
+                  {seasonPanel ? '✓ 换季收纳' : '🧳 换季收纳'}
+                </button>
                 <button
                   className={rawOnly ? 'on' : ''}
                   onClick={() => { setToolsOpen(false); setRawOnly((v) => !v); setBgMsg(''); setDupIds(null); setDupMsg('') }}
@@ -383,6 +451,7 @@ export default function Wardrobe({ onOpen }: { onOpen: (id: string) => void }) {
                       setToolsOpen(false)
                       setSelMode((mode) => mode === 'move' ? null : 'move')
                       setSelIds([])
+                      setSeasonPanel(false)
                     }}
                   >
                     {selMode === 'move' ? '✓ 移动' : '移动'}
@@ -414,6 +483,44 @@ export default function Wardrobe({ onOpen }: { onOpen: (id: string) => void }) {
             <button disabled={!selIds.length} onClick={() => void recutSelected()}>重新抠图</button>
             <button onClick={() => { setSelMode(null); setSelIds([]) }}>取消</button>
           </div>
+        </div>
+      )}
+      {selMode === 'store' && (
+        <div className="bg-banner move-banner">
+          <p className="muted">已选 {selIds.length} 件</p>
+          <div className="h1-btns">
+            <button disabled={!selectedUnstoredCount} onClick={() => void setSelectedStored(true)}>收纳</button>
+            <button disabled={!selectedStoredCount} onClick={() => void setSelectedStored(false)}>取出</button>
+            <button onClick={() => { setSelMode(null); setSelIds([]) }}>取消</button>
+          </div>
+        </div>
+      )}
+      {seasonPanel && (
+        <div className="bg-banner season-store-panel">
+          {SEASONS.map((seasonName) => {
+            const inCabinet = items.filter((item) => item.season === seasonName && !isStored(item)).length
+            const stored = items.filter((item) => item.season === seasonName && isStored(item)).length
+            return (
+              <div className="season-store-row" key={seasonName}>
+                <span className="muted">{seasonName}：在柜 {inCabinet} 件 · 收纳 {stored} 件</span>
+                <button
+                  className="muted text-action"
+                  disabled={!inCabinet}
+                  onClick={() => void setSeasonStored(seasonName, true)}
+                >
+                  全部收起
+                </button>
+                <button
+                  className="muted text-action"
+                  disabled={!stored}
+                  onClick={() => void setSeasonStored(seasonName, false)}
+                >
+                  全部取出
+                </button>
+              </div>
+            )
+          })}
+          <button className="muted text-action season-store-close" onClick={() => setSeasonPanel(false)}>关闭</button>
         </div>
       )}
       {(memberBgPending.length > 0 || memberAiPending.length > 0 || !!aiMsg) && (
@@ -477,11 +584,20 @@ export default function Wardrobe({ onOpen }: { onOpen: (id: string) => void }) {
           <option value="worn">最近穿过</option>
           <option value="price">价格</option>
         </select>
+        {storedItems.length > 0 && (
+          <button className={showStored ? 'on' : ''} onClick={() => setShowStored((value) => !value)}>
+            {showStored ? '✓ 含收纳' : '含收纳'}（{storedItems.length}）
+          </button>
+        )}
       </div>
       {dupMsg && <p className="muted">{dupMsg}</p>}
       {filtered.length === 0 ? (
         <p className="muted center-pad">
-          {items.length === 0 ? '还没有衣服，点底部「＋录入」拍一件吧' : '没有符合条件的衣服，换个筛选试试'}
+          {items.length === 0
+            ? '还没有衣服，点底部「＋录入」拍一件吧'
+            : !showStored && !dupIds && storedItems.length > 0
+              ? `没有符合条件的衣服（另有 ${storedItems.length} 件收纳中，打开「含收纳」可查看）`
+              : '没有符合条件的衣服，换个筛选试试'}
         </p>
       ) : (
         <div className="grid">
