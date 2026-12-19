@@ -4,8 +4,9 @@ import { wearLevel } from '../frequency'
 import { removeBackground } from '../ai'
 import { findDuplicates } from '../dup'
 import { createPool } from '../pool'
-import { currentMemberId, isStored, membersOf, ownerOf, useMemberItems } from '../members'
+import { currentMemberId, isStored, membersOf, ownerOf, useMemberItems, useMemberOutfits } from '../members'
 import MemberBar from '../components/MemberBar'
+import WearStats from '../components/WearStats'
 import {
   CATEGORIES, MATERIALS, SEASONS, STANDARD_COLORS, STYLE_TAGS, SUBTYPES, WEAR_LEVELS,
   type Category, type WearLevel,
@@ -157,6 +158,8 @@ function Card({
 export default function Wardrobe({ onOpen }: { onOpen: (id: string) => void }) {
   const { settings, update, aiPending, enqueueAi } = useStore()
   const items = useMemberItems()
+  const outfits = useMemberOutfits()
+  const [statsOpen, setStatsOpen] = useState(false)
   const bgPending = useStore((s) => s.bgPending) // 去背景任务在飞的衣服：识图任务与之互斥，计数里排除
   const [cat, setCat] = useState<Category | 'all'>('all')
   const [sub, setSub] = useState<string>('all')
@@ -380,7 +383,7 @@ export default function Wardrobe({ onOpen }: { onOpen: (id: string) => void }) {
         actions={(
         <div className="tool-wrap">
           <button
-            className={toolsOpen || rawOnly || dupIds !== null || selMode !== null ? 'on' : ''}
+            className={toolsOpen || rawOnly || dupIds !== null || selMode !== null || statsOpen ? 'on' : ''}
             onClick={() => setToolsOpen((v) => !v)}
           >
             工具 ▾
@@ -389,13 +392,25 @@ export default function Wardrobe({ onOpen }: { onOpen: (id: string) => void }) {
             <>
               <div className="tool-mask" onClick={() => setToolsOpen(false)} />
               <div className="tool-menu">
+                <button
+                  className={statsOpen ? 'on' : ''}
+                  onClick={() => {
+                    setToolsOpen(false)
+                    setStatsOpen((open) => !open)
+                    setSelMode(null)
+                    setSelIds([])
+                    setSeasonPanel(false)
+                  }}
+                >
+                  {statsOpen ? '✓ 穿着统计' : '📊 穿着统计'}
+                </button>
                 {aiTodo.length > 0 && (
-                  <button onClick={() => { setToolsOpen(false); void batchIdentify() }}>
+                  <button onClick={() => { setToolsOpen(false); setStatsOpen(false); void batchIdentify() }}>
                     ✨ 一键识图（{aiTodo.length} 件）
                   </button>
                 )}
                 {!!settings.doubaoApiKey && aiRedo.length > 0 && (
-                  <button onClick={() => { setToolsOpen(false); void batchReidentify() }}>
+                  <button onClick={() => { setToolsOpen(false); setStatsOpen(false); void batchReidentify() }}>
                     🔄 重新识图（{aiRedo.length} 件）
                   </button>
                 )}
@@ -403,7 +418,7 @@ export default function Wardrobe({ onOpen }: { onOpen: (id: string) => void }) {
                   <button
                     className={selMode === 'recut' ? 'on' : ''}
                     onClick={() => {
-                      setToolsOpen(false)
+                      setToolsOpen(false); setStatsOpen(false)
                       setSelMode((mode) => mode === 'recut' ? null : 'recut')
                       setSelIds([])
                       setSeasonPanel(false)
@@ -415,7 +430,7 @@ export default function Wardrobe({ onOpen }: { onOpen: (id: string) => void }) {
                 <button
                   className={selMode === 'store' ? 'on' : ''}
                   onClick={() => {
-                    setToolsOpen(false)
+                    setToolsOpen(false); setStatsOpen(false)
                     setSelMode((mode) => mode === 'store' ? null : 'store')
                     setSelIds([])
                     setSeasonPanel(false)
@@ -426,7 +441,7 @@ export default function Wardrobe({ onOpen }: { onOpen: (id: string) => void }) {
                 <button
                   className={seasonPanel ? 'on' : ''}
                   onClick={() => {
-                    setToolsOpen(false)
+                    setToolsOpen(false); setStatsOpen(false)
                     setSeasonPanel((open) => !open)
                     setSelMode(null)
                     setSelIds([])
@@ -436,14 +451,14 @@ export default function Wardrobe({ onOpen }: { onOpen: (id: string) => void }) {
                 </button>
                 <button
                   className={rawOnly ? 'on' : ''}
-                  onClick={() => { setToolsOpen(false); setRawOnly((v) => !v); setBgMsg(''); setDupIds(null); setDupMsg('') }}
+                  onClick={() => { setToolsOpen(false); setStatsOpen(false); setRawOnly((v) => !v); setBgMsg(''); setDupIds(null); setDupMsg('') }}
                 >
                   {rawOnly ? '✓ 原图' : '原图'}
                 </button>
                 <button
                   className={dupIds ? 'on' : ''}
                   disabled={dupProg !== null}
-                  onClick={() => { setToolsOpen(false); void runDedup() }}
+                  onClick={() => { setToolsOpen(false); setStatsOpen(false); void runDedup() }}
                 >
                   {dupProg ? `查重中 ${dupProg.done}/${dupProg.total}…` : dupIds ? '✓ 查重' : '查重'}
                 </button>
@@ -451,7 +466,7 @@ export default function Wardrobe({ onOpen }: { onOpen: (id: string) => void }) {
                   <button
                     className={selMode === 'move' ? 'on' : ''}
                     onClick={() => {
-                      setToolsOpen(false)
+                      setToolsOpen(false); setStatsOpen(false)
                       setSelMode((mode) => mode === 'move' ? null : 'move')
                       setSelIds([])
                       setSeasonPanel(false)
@@ -545,6 +560,9 @@ export default function Wardrobe({ onOpen }: { onOpen: (id: string) => void }) {
           {bgMsg && <p className="muted">{bgMsg}</p>}
         </div>
       )}
+      {statsOpen ? (
+        <WearStats items={items} outfits={outfits} onOpen={onOpen} onClose={() => setStatsOpen(false)} />
+      ) : (<>
       <input className="search" placeholder="搜索品牌/备注/颜色" value={q} onChange={(e) => setQ(e.target.value)} />
       <div className="cats">
         <button className={cat === 'all' ? 'on' : ''} onClick={() => setCat('all')}>全部</button>
@@ -617,6 +635,7 @@ export default function Wardrobe({ onOpen }: { onOpen: (id: string) => void }) {
           ))}
         </div>
       )}
+      </>)}
     </div>
   )
 }
