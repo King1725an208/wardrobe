@@ -201,9 +201,10 @@ export async function cloudBackup(
         const body = JSON.stringify(await en.toJson())
         const hash = await sha16(body)
         const remoteVersion = remoteHash.get(en.key)
-        let newerOnCloud = false
+        let newerOnCloud = !!(c && c.h === remoteVersion && en.rev < c.r)
+        if (newerOnCloud) cloudNewer++
         if (remoteVersion !== hash) {
-          if (remoteHash.has(en.key) && (!c || c.h !== remoteVersion)) {
+          if (!newerOnCloud && remoteHash.has(en.key) && (!c || c.h !== remoteVersion)) {
             const raw = await call(s, `${base}/items/${en.key}__${remoteVersion}`) as {
               updatedAt?: number
               createdAt?: number
@@ -218,7 +219,7 @@ export async function cloudBackup(
             await call(s, `${base}/items/${en.key}__${hash}`, { method: 'PUT', body })
             uploaded++
           }
-        } else {
+        } else if (!newerOnCloud) {
           skipped++
         }
         if (!newerOnCloud) {

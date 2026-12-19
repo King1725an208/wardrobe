@@ -399,6 +399,30 @@ try {
   }
 
   {
+    const local = makeItem('old-import', 'me', { updatedAt: 100, createdAt: 90 })
+    const { context, page } = await newPage([local])
+    cloud.set('old-import', {
+      hash: 'cccccccc',
+      body: remoteItem('old-import', 'me', 200, { note: 'newer synced version' }),
+    })
+    await page.evaluate(() => {
+      localStorage.setItem('cloudHash_me', JSON.stringify({ 'old-import': { h: 'cccccccc', r: 200 } }))
+    })
+    const text = await backupFromSettings(page)
+    const cached = await page.evaluate(() => JSON.parse(localStorage.getItem('cloudHash_me') ?? '{}')['old-import'])
+    ok(
+      !putKeys.some((key) => key.startsWith('old-import__')) &&
+        cloud.get('old-import')?.body?.note === 'newer synced version' &&
+        text.includes('云端有 1 件比本机新') &&
+        cached?.h === 'cccccccc' &&
+        cached?.r === 200,
+      '旧 JSON 导入的修订号不会覆盖缓存确认的较新云端版本',
+      text.slice(-110),
+    )
+    await context.close()
+  }
+
+  {
     const { context, page } = await newPage([])
     const stale = remoteItem('stale-item', 'memberB', 2000, { subtype: 'old-copy' })
     const actual = remoteItem('stale-item', 'memberB', 3000, { subtype: 'knit' })
