@@ -66,6 +66,9 @@ function Card({
         <div className="card-title" onClick={() => onOpen(item.id)}>
           {item.brand || catLabel}
         </div>
+        {item.note?.trim() && (
+          <div className="card-note" onClick={() => onOpen(item.id)}>{item.note}</div>
+        )}
         <div className="tags">
           {tag('category', catLabel)}
           {subLabel && <span className="tag tag-sub">{subLabel}</span>}
