@@ -71,14 +71,8 @@ function toTrash(dir, f) {
       fs.unlinkSync(source);
       return true;
     } catch (copyError) {
-      try {
-        fs.unlinkSync(source);
-        console.error('backup trash fallback unlink:', copyError);
-        return true;
-      } catch (unlinkError) {
-        console.error('backup trash failed:', renameError, copyError, unlinkError);
-        return false;
-      }
+      console.error('backup trash failed:', renameError, copyError);
+      return false;
     }
   }
 }
@@ -177,13 +171,20 @@ async function handleBackup(req, res, parts) {
     fs.mkdirSync(dir, { recursive: true });
     const finalName = `${itemId}__${hash}.json`;
     const tmp = path.join(dir, `.${finalName}.${process.pid}-${crypto.randomBytes(6).toString('hex')}.tmp`);
-    fs.writeFileSync(tmp, body);
-    fs.renameSync(tmp, path.join(dir, finalName));
-    // 旧版本移入回收站
-    for (const f of fs.readdirSync(dir)) {
-      if (f !== finalName && f.startsWith(`${itemId}__`)) {
-        toTrash(dir, f);
+    try {
+      fs.writeFileSync(tmp, body);
+      // 旧版本移入回收站；任何一份失败都不安装新版本
+      for (const f of fs.readdirSync(dir)) {
+        if (f !== finalName && f.startsWith(`${itemId}__`) && !toTrash(dir, f)) {
+          try { fs.unlinkSync(tmp); } catch { /* ignore */ }
+          return json(res, 500, { error: { message: '旧版本无法移入回收站' } });
+        }
       }
+      fs.renameSync(tmp, path.join(dir, finalName));
+    } catch (e) {
+      try { fs.unlinkSync(tmp); } catch { /* ignore */ }
+      console.error('backup put failed:', e);
+      return json(res, 500, { error: { message: '云端备份写入失败' } });
     }
     return json(res, 200, { ok: true, id: itemId, hash });
   }
@@ -201,12 +202,21 @@ async function handleBackup(req, res, parts) {
 
   // DELETE /api/backup/<code>/items/<id> → 删除该衣服所有版本
   if (req.method === 'DELETE') {
-    let n = 0;
+    let files = [];
     try {
-      for (const f of fs.readdirSync(dir)) {
-        if (f.startsWith(`${itemId}__`) && toTrash(dir, f)) n++;
+      files = fs.readdirSync(dir);
+    } catch {
+      return json(res, 200, { ok: true, removed: 0 });
+    }
+    let n = 0;
+    for (const f of files) {
+      if (f.startsWith(`${itemId}__`)) {
+        if (!toTrash(dir, f)) {
+          return json(res, 500, { error: { message: '衣物无法移入回收站' } });
+        }
+        n++;
       }
-    } catch { /* ignore */ }
+    }
     return json(res, 200, { ok: true, removed: n });
   }
 

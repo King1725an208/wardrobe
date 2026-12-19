@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { copyFile, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { copyFile, mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url'
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const DAY = 24 * 60 * 60 * 1000
 const CODE = 'TEST1234'
+const BLOCKED_CODE = 'FAIL1234'
 const root = await mkdtemp(path.join(os.tmpdir(), 'wardrobe-trash-'))
 const backupDir = path.join(root, 'backup')
 const trashDir = path.join(backupDir, CODE, 'trash')
@@ -83,6 +84,31 @@ try {
 
   const invalid = await request(`${base}/trash/not%20valid__deadbeef.json`)
   ok(invalid.status === 404, '非法回收站文件名返回 404', String(invalid.status))
+
+  const blockedBase = `http://127.0.0.1:${port}/api/backup/${BLOCKED_CODE}`
+  await request(`${blockedBase}/items/preserved__eeeeeeee`, { method: 'PUT', body: JSON.stringify({ version: 1 }) })
+  await writeFile(path.join(backupDir, BLOCKED_CODE, 'trash'), 'not a directory')
+  const failedPut = await request(`${blockedBase}/items/preserved__ffffffff`, { method: 'PUT', body: JSON.stringify({ version: 2 }) })
+  const afterFailedPut = await (await request(blockedBase)).json()
+  const filesAfterFailedPut = await readdir(path.join(backupDir, BLOCKED_CODE, 'items'))
+  ok(
+    failedPut.status === 500 &&
+      afterFailedPut.items.length === 1 &&
+      afterFailedPut.items[0].hash === 'eeeeeeee' &&
+      filesAfterFailedPut.length === 1 &&
+      filesAfterFailedPut[0] === 'preserved__eeeeeeee.json',
+    '无法移入回收站时 PUT 返回 500 且保留旧活动版本',
+    JSON.stringify(afterFailedPut.items),
+  )
+  const failedDelete = await request(`${blockedBase}/items/preserved`, { method: 'DELETE' })
+  const afterFailedDelete = await (await request(blockedBase)).json()
+  ok(
+    failedDelete.status === 500 &&
+      afterFailedDelete.items.length === 1 &&
+      afterFailedDelete.items[0].hash === 'eeeeeeee',
+    '无法移入回收站时 DELETE 返回 500 且保留活动版本',
+    JSON.stringify(afterFailedDelete.items),
+  )
 } finally {
   child.kill('SIGTERM')
   await new Promise((resolve) => {
