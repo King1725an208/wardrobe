@@ -440,3 +440,21 @@ textarea.rec-note { resize: vertical; min-height: 2.4em; font-family: inherit; }
 .top-slot.add .ts-empty { color: var(--muted); font-size: 10.5px; }
 .top-slot.add:disabled { cursor: default; opacity: .5; }
 .top-slot.add:disabled .ts-plus { color: #ccc; }
+
+/* 穿着统计 */
+.wear-stats { margin-top: 4px; }
+.stats-head { display: flex; justify-content: space-between; align-items: center; margin: 4px 0 8px; }
+.stats-summary { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 4px 0 8px; }
+.stat-list { display: flex; flex-direction: column; gap: 8px; }
+.stat-row {
+  display: flex; align-items: center; gap: 10px; width: 100%; text-align: left;
+  background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 8px;
+}
+.stat-row img, .stat-row .ph { width: 52px; height: 52px; object-fit: contain; border-radius: 8px; background: var(--soft); flex: none; }
+.stat-main { flex: 1; min-width: 0; }
+.stat-name { font-size: 0.9rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stat-bar { height: 6px; border-radius: 3px; background: var(--soft); margin: 5px 0 3px; overflow: hidden; }
+.stat-bar span { display: block; height: 100%; background: var(--accent); border-radius: 3px; }
+.stat-count { font-size: 1.2rem; font-weight: 700; color: var(--accent); flex: none; min-width: 36px; text-align: right; }
+.stat-count small { font-size: 0.7rem; font-weight: 400; color: var(--muted); margin-left: 1px; }
+.stat-row img.stored-photo { opacity: 0.55; }

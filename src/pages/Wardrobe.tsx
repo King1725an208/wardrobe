@@ -4,8 +4,9 @@ import { wearLevel } from '../frequency'
 import { removeBackground } from '../ai'
 import { findDuplicates } from '../dup'
 import { createPool } from '../pool'
-import { currentMemberId, isStored, membersOf, ownerOf, useMemberItems } from '../members'
+import { currentMemberId, isStored, membersOf, ownerOf, useMemberItems, useMemberOutfits } from '../members'
 import MemberBar from '../components/MemberBar'
+import WearStats from '../components/WearStats'
 import {
   CATEGORIES, MATERIALS, SEASONS, STANDARD_COLORS, STYLE_TAGS, SUBTYPES, WEAR_LEVELS,
   type Category, type WearLevel,
@@ -157,6 +158,8 @@ function Card({
 export default function Wardrobe({ onOpen }: { onOpen: (id: string) => void }) {
   const { settings, update, aiPending, enqueueAi } = useStore()
   const items = useMemberItems()
+  const outfits = useMemberOutfits()
+  const [statsOpen, setStatsOpen] = useState(false)
   const bgPending = useStore((s) => s.bgPending) // 去背景任务在飞的衣服：识图任务与之互斥，计数里排除
   const [cat, setCat] = useState<Category | 'all'>('all')
   const [sub, setSub] = useState<string>('all')
@@ -380,7 +383,7 @@ export default function Wardrobe({ onOpen }: { onOpen: (id: string) => void }) {
         actions={(
         <div className="tool-wrap">
           <button
-            className={toolsOpen || rawOnly || dupIds !== null || selMode !== null ? 'on' : ''}
+            className={toolsOpen || rawOnly || dupIds !== null || selMode !== null || statsOpen ? 'on' : ''}
             onClick={() => setToolsOpen((v) => !v)}
           >
             工具 ▾
@@ -389,6 +392,18 @@ export default function Wardrobe({ onOpen }: { onOpen: (id: string) => void }) {
             <>
               <div className="tool-mask" onClick={() => setToolsOpen(false)} />
               <div className="tool-menu">
+                <button
+                  className={statsOpen ? 'on' : ''}
+                  onClick={() => {
+                    setToolsOpen(false)
+                    setStatsOpen((open) => !open)
+                    setSelMode(null)
+                    setSelIds([])
+                    setSeasonPanel(false)
+                  }}
+                >
+                  {statsOpen ? '✓ 穿着统计' : '📊 穿着统计'}
+                </button>
                 {aiTodo.length > 0 && (
                   <button onClick={() => { setToolsOpen(false); void batchIdentify() }}>
                     ✨ 一键识图（{aiTodo.length} 件）
@@ -545,6 +560,9 @@ export default function Wardrobe({ onOpen }: { onOpen: (id: string) => void }) {
           {bgMsg && <p className="muted">{bgMsg}</p>}
         </div>
       )}
+      {statsOpen ? (
+        <WearStats items={items} outfits={outfits} onOpen={onOpen} onClose={() => setStatsOpen(false)} />
+      ) : (<>
       <input className="search" placeholder="搜索品牌/备注/颜色" value={q} onChange={(e) => setQ(e.target.value)} />
       <div className="cats">
         <button className={cat === 'all' ? 'on' : ''} onClick={() => setCat('all')}>全部</button>
@@ -617,6 +635,7 @@ export default function Wardrobe({ onOpen }: { onOpen: (id: string) => void }) {
           ))}
         </div>
       )}
+      </>)}
     </div>
   )
 }
