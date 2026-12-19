@@ -289,6 +289,14 @@ try {
   await page.click('.stats-head button')
   await page.waitForSelector('.search')
   ok(!!await page.$('.grid') && !await page.$('.wear-stats'), '关闭穿着统计返回衣柜网格')
+
+  await page.click('.tool-wrap > button')
+  await clickText('穿着统计')
+  await page.waitForSelector('.wear-stats')
+  await page.click('.tool-wrap > button')
+  await clickText('📦 收纳')
+  await page.waitForSelector('.grid')
+  ok(!await page.$('.wear-stats'), '统计打开时选其他工具会关闭统计并显示衣柜网格')
 } catch (error) {
   console.error(error)
   failures++
