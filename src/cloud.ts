@@ -303,8 +303,16 @@ export async function cloudBackupFamily(
     movedRemoved: 0,
   }
   const localOwner = new Map<string, string>()
-  items.forEach((item) => localOwner.set(item.id, ownerOf(item)))
-  outfits.forEach((outfit) => localOwner.set(`${OUTFIT_PREFIX}${outfit.id}`, ownerOf(outfit)))
+  const localRevs = new Map<string, number>()
+  items.forEach((item) => {
+    localOwner.set(item.id, ownerOf(item))
+    localRevs.set(item.id, item.updatedAt ?? item.createdAt)
+  })
+  outfits.forEach((outfit) => {
+    const key = `${OUTFIT_PREFIX}${outfit.id}`
+    localOwner.set(key, ownerOf(outfit))
+    localRevs.set(key, outfit.updatedAt ?? outfit.createdAt)
+  })
   let done = 0
   const total = items.length + outfits.length
   for (const [index, owner] of owners.entries()) {
@@ -364,6 +372,15 @@ export async function cloudBackupFamily(
     const owner = localOwner.get(bare)
     if (owner === undefined || owner === bucket || !remoteIds.has(keyOf(owner, bare))) continue
     try {
+      const raw = await call(s, `${base}/items/${entry.id}__${entry.hash}`) as {
+        updatedAt?: number
+        createdAt?: number
+      }
+      const remoteRev = raw.updatedAt ?? raw.createdAt ?? 0
+      if ((localRevs.get(bare) ?? 0) < remoteRev) {
+        result.cloudNewer++
+        continue
+      }
       await call(s, `${base}/items/${entry.id}`, { method: 'DELETE' })
       const cached = loadHashes(bucket)
       delete cached[entry.id]

@@ -376,6 +376,29 @@ try {
   }
 
   {
+    const local = makeItem('stale-move', 'me', { updatedAt: 1000, createdAt: 900 })
+    const { context, page } = await newPage([local])
+    cloud.set('stale-move', {
+      hash: 'aaaaaaaa',
+      body: remoteItem('stale-move', 'me', 500),
+    })
+    cloud.set('m_memberB_stale-move', {
+      hash: 'bbbbbbbb',
+      body: remoteItem('stale-move', 'memberB', 3000),
+    })
+    const text = await backupFromSettings(page)
+    ok(
+      putKeys.some((key) => key.startsWith('stale-move__')) &&
+        cloud.has('m_memberB_stale-move') &&
+        !deleteIds.includes('m_memberB_stale-move') &&
+        text.includes('云端有 1 件比本机新'),
+      '旧设备重新上传后仍保留修订号较新的成员桶副本',
+      text.slice(-110),
+    )
+    await context.close()
+  }
+
+  {
     const { context, page } = await newPage([])
     const stale = remoteItem('stale-item', 'memberB', 2000, { subtype: 'old-copy' })
     const actual = remoteItem('stale-item', 'memberB', 3000, { subtype: 'knit' })
