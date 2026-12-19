@@ -171,20 +171,22 @@ async function handleBackup(req, res, parts) {
     fs.mkdirSync(dir, { recursive: true });
     const finalName = `${itemId}__${hash}.json`;
     const tmp = path.join(dir, `.${finalName}.${process.pid}-${crypto.randomBytes(6).toString('hex')}.tmp`);
+    const finalPath = path.join(dir, finalName);
+    const existed = fs.existsSync(finalPath);
     try {
       fs.writeFileSync(tmp, body);
-      // 旧版本移入回收站；任何一份失败都不安装新版本
-      for (const f of fs.readdirSync(dir)) {
-        if (f !== finalName && f.startsWith(`${itemId}__`) && !toTrash(dir, f)) {
-          try { fs.unlinkSync(tmp); } catch { /* ignore */ }
-          return json(res, 500, { error: { message: '旧版本无法移入回收站' } });
-        }
-      }
-      fs.renameSync(tmp, path.join(dir, finalName));
+      fs.renameSync(tmp, finalPath);
     } catch (e) {
       try { fs.unlinkSync(tmp); } catch { /* ignore */ }
       console.error('backup put failed:', e);
       return json(res, 500, { error: { message: '云端备份写入失败' } });
+    }
+    // 新版本装好后再把旧版本移入回收站；移不动就撤回新版本，旧版本留在原处可恢复
+    for (const f of fs.readdirSync(dir)) {
+      if (f !== finalName && f.startsWith(`${itemId}__`) && !toTrash(dir, f)) {
+        if (!existed) { try { fs.unlinkSync(finalPath); } catch { /* ignore */ } }
+        return json(res, 500, { error: { message: '旧版本无法移入回收站' } });
+      }
     }
     return json(res, 200, { ok: true, id: itemId, hash });
   }
