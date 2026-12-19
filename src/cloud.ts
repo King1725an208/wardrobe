@@ -1,6 +1,7 @@
 import { DEFAULT_MEMBER_ID, type Member, type OutfitRecord, type Settings, type WardrobeItem } from './types'
 import { DEFAULT_AI_PROXY } from './ai'
 import { itemToJson, jsonToItem, jsonToOutfit, outfitToJson } from './backup'
+import { ownerOf } from './members'
 
 /** 云备份走和 AI 同一个火山函数：把中转地址的 /api/plan/v3 换成 /api/backup */
 export function cloudBase(s: Settings): string {
@@ -116,10 +117,13 @@ export type BackupResult = {
   skipped: number
   removed: number
   failed: number
+  cloudNewer: number
   error: string
   items: number
   outfits: number
 }
+
+type BackupOptions = { safeRemove?: boolean; skipMeta?: boolean; preserveKeys?: Set<string> }
 
 const MEMBER_PREFIX = 'm_'
 // 成员分桶：都在同一个取件码目录里，非默认成员的条目 key 加前缀。
@@ -160,7 +164,7 @@ export function dropHashCache(): void {
 
 type JsonEntry = Entry & { rev: number }
 
-/** 一键云备份（衣服 + 穿搭记录，只备份指定成员）：逐件「转文本 → 算 hash → 上传 → 释放」，内存只占一件 */
+/** 一键云备份（衣服 + 穿搭记录，备份指定成员）：逐件「转文本 → 算 hash → 上传 → 释放」，内存只占一件 */
 export async function cloudBackup(
   items: WardrobeItem[],
   outfits: OutfitRecord[],
@@ -168,7 +172,7 @@ export async function cloudBackup(
   code: string,
   memberId: string,
   onProgress: Progress,
-  opts: { safeRemove?: boolean } = {},
+  opts: BackupOptions = {},
 ): Promise<BackupResult> {
   const base = `${cloudBase(s)}/${code}`
   const remote = (await call(s, base)) as { items: { id: string; hash: string }[] }
@@ -181,8 +185,9 @@ export async function cloudBackup(
 
   let done = 0
   let uploaded = 0
-  let skippedFast = 0
+  let skipped = 0
   let failed = 0
+  let cloudNewer = 0
   let error = ''
   onProgress(0, entries.length, '正在备份…')
   // 单件失败（重试后仍不行）跳过继续传其他件，最后汇报；下次备份会自动补传
@@ -191,15 +196,34 @@ export async function cloudBackup(
       const c = cached[en.key]
       // 修订号没变且云端就是上次那份：直接跳过，连 JSON 都不用生成
       if (c && c.r === en.rev && remoteHash.get(en.key) === c.h) {
-        skippedFast++
+        skipped++
       } else {
         const body = JSON.stringify(await en.toJson())
         const hash = await sha16(body)
-        if (remoteHash.get(en.key) !== hash) {
-          await call(s, `${base}/items/${en.key}__${hash}`, { method: 'PUT', body })
-          uploaded++
+        const remoteVersion = remoteHash.get(en.key)
+        let newerOnCloud = false
+        if (remoteVersion !== hash) {
+          if (remoteHash.has(en.key) && (!c || c.h !== remoteVersion)) {
+            const raw = await call(s, `${base}/items/${en.key}__${remoteVersion}`) as {
+              updatedAt?: number
+              createdAt?: number
+            }
+            const remoteRev = raw.updatedAt ?? raw.createdAt ?? 0
+            if (remoteRev > en.rev) {
+              newerOnCloud = true
+              cloudNewer++
+            }
+          }
+          if (!newerOnCloud) {
+            await call(s, `${base}/items/${en.key}__${hash}`, { method: 'PUT', body })
+            uploaded++
+          }
+        } else {
+          skipped++
         }
-        cached[en.key] = { h: hash, r: en.rev }
+        if (!newerOnCloud) {
+          cached[en.key] = { h: hash, r: en.rev }
+        }
       }
     } catch (e) {
       failed++
@@ -211,7 +235,7 @@ export async function cloudBackup(
   saveHashes(memberId, cached)
 
   // 成员名单放取件码根目录，全家共享一份
-  if (s.members?.length) {
+  if (!opts.skipMeta && s.members?.length) {
     try {
       const body = JSON.stringify({ members: s.members })
       const hash = await sha16(body)
@@ -227,6 +251,7 @@ export async function cloudBackup(
       !r.id.startsWith('meta_') && // 成员名单永不当多余删
       inScope(memberId, r.id) &&
       !localKeys.has(r.id) &&
+      !opts.preserveKeys?.has(bareIdOf(memberId, r.id)) &&
       // 只有缓存里确认是本机传过/恢复过的才删，防止把别人（或同一成员的另一台没恢复过的设备）
       // 云端的记录当成"本机已删"误删；代价是缓存丢失后云端可能残留，恢复回来再删一遍就会清掉
       r.id in cached,
@@ -240,19 +265,116 @@ export async function cloudBackup(
       delete cached[r.id]
       removed++
     } catch (e) {
+      failed++
       error = e instanceof Error ? e.message : String(e)
     }
   })
   saveHashes(memberId, cached)
   return {
     uploaded,
-    skipped: entries.length - uploaded - failed,
+    skipped,
     removed,
     failed,
+    cloudNewer,
     error,
     items: items.length,
     outfits: outfits.length,
   }
+}
+
+export async function cloudBackupFamily(
+  items: WardrobeItem[],
+  outfits: OutfitRecord[],
+  s: Settings,
+  code: string,
+  onProgress: Progress,
+  opts: { safeRemove?: boolean } = {},
+): Promise<BackupResult & { movedRemoved: number }> {
+  const owners = [...new Set([...items, ...outfits].map(ownerOf))]
+  const result: BackupResult & { movedRemoved: number } = {
+    uploaded: 0,
+    skipped: 0,
+    removed: 0,
+    failed: 0,
+    cloudNewer: 0,
+    error: '',
+    items: 0,
+    outfits: 0,
+    movedRemoved: 0,
+  }
+  const localOwner = new Map<string, string>()
+  items.forEach((item) => localOwner.set(item.id, ownerOf(item)))
+  outfits.forEach((outfit) => localOwner.set(`${OUTFIT_PREFIX}${outfit.id}`, ownerOf(outfit)))
+  let done = 0
+  const total = items.length + outfits.length
+  for (const [index, owner] of owners.entries()) {
+    const ownerItems = items.filter((item) => ownerOf(item) === owner)
+    const ownerOutfits = outfits.filter((outfit) => ownerOf(outfit) === owner)
+    let r: BackupResult
+    try {
+      r = await cloudBackup(
+        ownerItems,
+        ownerOutfits,
+        s,
+        code,
+        owner,
+        (current, _ownerTotal, label) => onProgress(done + current, total, label),
+        {
+          ...opts,
+          skipMeta: index > 0,
+          preserveKeys: new Set([...localOwner.entries()].filter(([, localOwnerId]) => localOwnerId !== owner).map(([key]) => key)),
+        },
+      )
+    } catch (e) {
+      result.items += ownerItems.length
+      result.outfits += ownerOutfits.length
+      result.failed += ownerItems.length + ownerOutfits.length
+      result.error = e instanceof Error ? e.message : String(e)
+      done += ownerItems.length + ownerOutfits.length
+      onProgress(done, total, '正在备份…')
+      continue
+    }
+    done += ownerItems.length + ownerOutfits.length
+    result.uploaded += r.uploaded
+    result.skipped += r.skipped
+    result.removed += r.removed
+    result.failed += r.failed
+    result.cloudNewer += r.cloudNewer
+    result.items += r.items
+    result.outfits += r.outfits
+    if (r.error) result.error = r.error
+  }
+
+  const base = `${cloudBase(s)}/${code}`
+  let remote: { items: { id: string; hash: string }[] }
+  try {
+    remote = await call(s, base) as { items: { id: string; hash: string }[] }
+  } catch (e) {
+    result.failed++
+    result.error = e instanceof Error ? e.message : String(e)
+    return result
+  }
+
+  const remoteIds = new Set(remote.items.map((item) => item.id))
+  for (const entry of remote.items) {
+    if (entry.id.startsWith('meta_')) continue
+    const match = /^m_([^_]+)_+(.+)$/.exec(entry.id)
+    const bucket = match?.[1] ?? DEFAULT_MEMBER_ID
+    const bare = match?.[2] ?? entry.id
+    const owner = localOwner.get(bare)
+    if (owner === undefined || owner === bucket || !remoteIds.has(keyOf(owner, bare))) continue
+    try {
+      await call(s, `${base}/items/${entry.id}`, { method: 'DELETE' })
+      const cached = loadHashes(bucket)
+      delete cached[entry.id]
+      saveHashes(bucket, cached)
+      result.movedRemoved++
+    } catch (e) {
+      result.failed++
+      result.error = e instanceof Error ? e.message : String(e)
+    }
+  }
+  return result
 }
 
 /** 恢复前先摸个底：云端这个成员有多少条、本机有多少条已同步 */
@@ -273,14 +395,15 @@ export async function cloudRestore(
   s: Settings,
   code: string,
   memberId: string,
-  localKeys: Set<string>,
+  localRevs: Map<string, number>,
   onItem: (item: WardrobeItem) => Promise<void>,
   onOutfit: (outfit: OutfitRecord) => Promise<void>,
   onProgress: Progress,
   onMembers?: (members: Member[]) => Promise<void>,
-): Promise<{ total: number; items: number; outfits: number; failed: number; error: string }> {
+): Promise<{ total: number; items: number; outfits: number; failed: number; staleCopies: number; keptLocal: number; error: string }> {
   const base = `${cloudBase(s)}/${code}`
   const remote = (await call(s, base)) as { items: { id: string; hash: string }[] }
+  const remoteIds = new Set(remote.items.map((item) => item.id))
   const meta = remote.items.filter((r) => r.id.startsWith('meta_'))
   const entries = remote.items.filter((r) => !r.id.startsWith('meta_') && inScope(memberId, r.id))
   if (!entries.length && !meta.length) throw new Error('这个取件码下还没有备份')
@@ -290,18 +413,21 @@ export async function cloudRestore(
   let items = 0
   let outfits = 0
   let failed = 0
+  let staleCopies = 0
+  let keptLocal = 0
   let error = ''
   onProgress(0, total, '正在恢复…')
   const handle = async (r: { id: string; hash: string }, isMeta = false) => {
     try {
       // 本机已有同 hash 的记录：跳过下载（衣服被本机删过的不跳，让它完整回来）
       const bareId = bareIdOf(memberId, r.id)
-      if (!isMeta && localKeys.has(bareId) && cached[r.id]?.h === r.hash) {
+      if (!isMeta && localRevs.has(bareId) && cached[r.id]?.h === r.hash) {
         done++
         onProgress(done, total, '正在恢复…')
         return
       }
       const raw = await call(s, `${base}/items/${r.id}__${r.hash}`)
+      let cacheEntry = !isMeta
       if (r.id.startsWith('meta_')) {
         const members = (raw as { members?: unknown } | null)?.members
         if (
@@ -318,13 +444,33 @@ export async function cloudRestore(
         }
         if (onMembers) await onMembers(members as Member[])
       } else if (bareId.startsWith(OUTFIT_PREFIX)) {
-        await onOutfit(await jsonToOutfit(raw))
-        outfits++
+        const outfit = await jsonToOutfit(raw)
+        const owner = ownerOf(outfit)
+        if (owner !== memberId && remoteIds.has(keyOf(owner, bareId))) {
+          staleCopies++
+          cacheEntry = false
+        } else if ((localRevs.get(bareId) ?? 0) > (outfit.updatedAt ?? outfit.createdAt)) {
+          keptLocal++
+          cacheEntry = false
+        } else {
+          await onOutfit(outfit)
+          outfits++
+        }
       } else {
-        await onItem(await jsonToItem(raw))
-        items++
+        const item = await jsonToItem(raw)
+        const owner = ownerOf(item)
+        if (owner !== memberId && remoteIds.has(keyOf(owner, bareId))) {
+          staleCopies++
+          cacheEntry = false
+        } else if ((localRevs.get(bareId) ?? 0) > (item.updatedAt ?? item.createdAt)) {
+          keptLocal++
+          cacheEntry = false
+        } else {
+          await onItem(item)
+          items++
+        }
       }
-      if (!isMeta) cached[r.id] = { h: r.hash, r: 0 }
+      if (cacheEntry) cached[r.id] = { h: r.hash, r: 0 }
     } catch (e) {
       failed++
       error = e instanceof Error ? e.message : String(e)
@@ -335,5 +481,5 @@ export async function cloudRestore(
   await pool(meta, 2, (r) => handle(r, true))
   await pool(entries, 2, (r) => handle(r))
   saveHashes(memberId, cached)
-  return { total, items, outfits, failed, error }
+  return { total, items, outfits, failed, staleCopies, keptLocal, error }
 }

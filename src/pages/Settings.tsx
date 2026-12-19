@@ -6,7 +6,7 @@ import type { Member } from '../types'
 import { DEFAULT_AI_PROXY } from '../ai'
 import { exportItemsJson, parseItemsJson } from '../backup'
 import { bulkPutItems, clearWardrobe, saveOutfit } from '../db'
-import { cloudBackup, cloudPeek, cloudRestore, dropHashCache, getBackupCode, setBackupCode } from '../cloud'
+import { cloudBackupFamily, cloudPeek, cloudRestore, dropHashCache, getBackupCode, setBackupCode } from '../cloud'
 import { clearCleared, ensurePersisted, markBackup, markCleared, useBackupStatus } from '../autobackup'
 import { localDate } from '../date'
 import { avatarOf, currentMemberId, memberColor, membersOf, ownerOf } from '../members'
@@ -54,19 +54,19 @@ export default function SettingsPage() {
   }, [])
 
   const doCloudBackup = async () => {
-    const mid0 = currentMemberId(settings)
-    const isEmpty = !items.filter((i) => ownerOf(i) === mid0).length && !outfits.filter((o) => ownerOf(o) === mid0).length
-    if (isEmpty && !window.confirm(`当前成员「${members.find((m) => m.id === mid0)?.name ?? '我'}」本机没有衣服和穿搭，云备份会把 TA 云端的记录清空（其他成员不受影响），确定继续？`)) return
+    if (!items.length && !outfits.length) {
+      setCloudMsg('⚠️ 本机是空的，没有可备份的内容')
+      return
+    }
     setCloudBusy(true)
     try {
       const c = setBackupCode(code)
       setCode(c)
-      const mid = currentMemberId(settings)
-      const mItems = items.filter((i) => ownerOf(i) === mid)
-      const mOutfits = outfits.filter((o) => ownerOf(o) === mid)
-      const mName = members.find((m) => m.id === mid)?.name ?? '我'
-      const r = await cloudBackup(mItems, mOutfits, settings, c, mid, (d, t, label) => setCloudMsg(`${label} ${d}/${t}`))
-      const summary = `${mName}的衣服 ${r.items} 件、穿搭 ${r.outfits} 条；上传 ${r.uploaded} 件，未改动跳过 ${r.skipped} 件${r.removed ? `，云端删除 ${r.removed} 件` : ''}。取件码：${c}`
+      const r = await cloudBackupFamily(items, outfits, settings, c, (d, t, label) => setCloudMsg(`${label} ${d}/${t}`))
+      let summary = `全家衣服 ${r.items} 件、穿搭 ${r.outfits} 条；上传 ${r.uploaded} 件，未改动跳过 ${r.skipped} 件`
+      if (r.removed) summary += `，云端删除 ${r.removed} 件`
+      if (r.movedRemoved) summary += `，清理旧副本 ${r.movedRemoved} 件`
+      if (r.cloudNewer) summary += `；云端有 ${r.cloudNewer} 件比本机新，没有覆盖（点云恢复可拿回）`
       markBackup(r.failed ? `${r.failed} 件没传上去（${r.error}）` : '')
       setCloudMsg(
         r.failed
@@ -86,10 +86,10 @@ export default function SettingsPage() {
       const c = setBackupCode(code)
       setCode(c)
       const mid = currentMemberId(settings)
-      const localKeys = new Set([
-        ...items.map((i) => i.id),
-        ...outfits.map((o) => `outfit_${o.id}`),
-      ])
+      const localRevs = new Map<string, number>()
+      items.forEach((item) => localRevs.set(item.id, item.updatedAt ?? item.createdAt))
+      outfits.forEach((outfit) => localRevs.set(`outfit_${outfit.id}`, outfit.updatedAt ?? outfit.createdAt))
+      const localKeys = new Set(localRevs.keys())
       const mName = members.find((m) => m.id === mid)?.name ?? '我'
       // 先告诉用户会动多少件再确认，防止误触
       let remoteCount = '?'
@@ -102,7 +102,7 @@ export default function SettingsPage() {
         /* 摸底失败也能恢复，确认文案里不写件数 */
       }
       const counts = remoteCount === '?' ? '' : `云端「${mName}」共 ${remoteCount} 条（其中 ${syncedCount} 条本机已同步会跳过）。`
-      if (!window.confirm(`用取件码「${c}」恢复？${counts}只动当前成员的衣服和穿搭，其他成员不受影响；同 id 的会被云端版本覆盖。`)) return
+      if (!window.confirm(`用取件码「${c}」恢复？${counts}只动当前成员的衣服和穿搭，其他成员不受影响；同 id 且云端更新的版本会覆盖本机。`)) return
       const existing = new Set(items.map((i) => i.id))
       let added = 0
       let membersFromBackup: Member[] | undefined
@@ -110,7 +110,7 @@ export default function SettingsPage() {
         settings,
         c,
         mid,
-        localKeys,
+        localRevs,
         async (it) => {
           if (!existing.has(it.id)) added++
           await bulkPutItems([it])
@@ -131,10 +131,13 @@ export default function SettingsPage() {
         await saveSettings({ members: [...merged.values()] })
       }
       const got = `衣服 ${r.items} 件（新增 ${added} · 覆盖更新 ${r.items - added}）、穿搭 ${r.outfits} 条`
+      const protectedSummary =
+        `${r.keptLocal ? `，保留本机较新的 ${r.keptLocal} 件` : ''}` +
+        `${r.staleCopies ? `，跳过其他成员的旧副本 ${r.staleCopies} 件` : ''}`
       setCloudMsg(
         r.failed
-          ? `⚠️ 恢复了${got}，有 ${r.failed} 件没拿下来（${r.error}），再点一次云恢复即可补上`
-          : `✅ 云恢复完成：${got}`,
+          ? `⚠️ 恢复了${got}${protectedSummary}，有 ${r.failed} 件没拿下来（${r.error}），再点一次云恢复即可补上`
+          : `✅ 云恢复完成：${got}${protectedSummary}`,
       )
     } catch (err) {
       setCloudMsg(`⚠️ ${err instanceof Error ? err.message : '云恢复失败'}`)

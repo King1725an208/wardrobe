@@ -2,11 +2,11 @@
 // 1) Agent Plan 反向代理：/api/plan/... → 方舟，Key 用环境变量 ARK_API_KEY
 // 2) 云备份：/api/backup/... → 写入挂载的 TOS 目录（函数配置 → 存储 → TOS 挂载到 /mnt/tos）
 // 3) 口令：环境变量 APP_TOKEN 设置后，所有接口都要带 Authorization: Bearer <口令>（App 设置页「口令 / API Key」）
-const http = require('http');
-const https = require('https');
-const crypto = require('crypto');
-const fs = require('fs');
-const path = require('path');
+import http from 'node:http';
+import https from 'node:https';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 
 const PORT = Number(process.env._FAAS_RUNTIME_PORT || 8000);
 const ARK_BASE_URL = process.env.ARK_BASE_URL || 'https://ark.cn-beijing.volces.com';
@@ -23,6 +23,10 @@ const CORS_HEADERS = {
 const CODE_RE = /^[A-Za-z0-9]{4,32}$/;
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const HASH_RE = /^[a-f0-9]{8,64}$/;
+const TRASH_NAME_RE = /^\d+-[A-Za-z0-9_-]+__[a-f0-9]+\.json$/;
+const TRASH_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+const TRASH_PURGE_INTERVAL_MS = 60 * 60 * 1000;
+const trashPurgedAt = new Map();
 
 function json(res, status, obj) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -52,6 +56,56 @@ function backupMounted() {
   }
 }
 
+function toTrash(dir, f) {
+  const trashDir = path.join(path.dirname(dir), 'trash');
+  const source = path.join(dir, f);
+  const target = path.join(trashDir, `${Date.now()}-${f}`);
+  try {
+    fs.mkdirSync(trashDir, { recursive: true });
+    fs.renameSync(source, target);
+    return true;
+  } catch (renameError) {
+    try {
+      fs.mkdirSync(trashDir, { recursive: true });
+      fs.copyFileSync(source, target);
+      fs.unlinkSync(source);
+      return true;
+    } catch (copyError) {
+      try {
+        fs.unlinkSync(source);
+        console.error('backup trash fallback unlink:', copyError);
+        return true;
+      } catch (unlinkError) {
+        console.error('backup trash failed:', renameError, copyError, unlinkError);
+        return false;
+      }
+    }
+  }
+}
+
+function purgeTrash(code) {
+  const now = Date.now();
+  if (now - (trashPurgedAt.get(code) || 0) < TRASH_PURGE_INTERVAL_MS) return;
+  trashPurgedAt.set(code, now);
+  const dir = path.join(BACKUP_DIR, code, 'trash');
+  let files = [];
+  try {
+    files = fs.readdirSync(dir);
+  } catch {
+    return;
+  }
+  const cutoff = now - TRASH_MAX_AGE_MS;
+  for (const f of files) {
+    const match = /^(\d+)-/.exec(f);
+    if (!match || Number(match[1]) >= cutoff) continue;
+    try {
+      fs.unlinkSync(path.join(dir, f));
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
 // 文件名约定：<衣服id>__<内容hash>.json，列目录即可知道哪些需要重传
 async function handleBackup(req, res, parts) {
   if (!backupMounted()) {
@@ -61,8 +115,37 @@ async function handleBackup(req, res, parts) {
   if (!CODE_RE.test(code || '')) return json(res, 400, { error: { message: '取件码格式不对' } });
   const dir = path.join(BACKUP_DIR, code, 'items');
 
+  if (sub === 'trash' && req.method === 'GET' && !id) {
+    purgeTrash(code);
+    const trashDir = path.join(BACKUP_DIR, code, 'trash');
+    let files = [];
+    try {
+      files = fs.readdirSync(trashDir);
+    } catch {
+      /* no trash yet */
+    }
+    const items = [];
+    for (const name of files) {
+      const match = /^(\d+)-([A-Za-z0-9_-]+)__([a-f0-9]+)\.json$/.exec(name);
+      if (match) items.push({ name, id: match[2], hash: match[3], at: Number(match[1]) });
+    }
+    return json(res, 200, { ok: true, items });
+  }
+
+  if (sub === 'trash' && req.method === 'GET' && id) {
+    if (!TRASH_NAME_RE.test(id)) return json(res, 404, { error: { message: 'not found' } });
+    const file = path.join(BACKUP_DIR, code, 'trash', id);
+    if (!fs.existsSync(file)) return json(res, 404, { error: { message: 'not found' } });
+    const data = fs.readFileSync(file);
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+    return res.end(data);
+  }
+
+  if (sub === 'trash') return json(res, 404, { error: { message: 'not found' } });
+
   // GET /api/backup/<code> → 列表
   if (!sub && req.method === 'GET') {
+    purgeTrash(code);
     let files = [];
     try {
       files = fs.readdirSync(dir);
@@ -96,10 +179,10 @@ async function handleBackup(req, res, parts) {
     const tmp = path.join(dir, `.${finalName}.${process.pid}-${crypto.randomBytes(6).toString('hex')}.tmp`);
     fs.writeFileSync(tmp, body);
     fs.renameSync(tmp, path.join(dir, finalName));
-    // 删掉同一件衣服的旧版本
+    // 旧版本移入回收站
     for (const f of fs.readdirSync(dir)) {
       if (f !== finalName && f.startsWith(`${itemId}__`)) {
-        try { fs.unlinkSync(path.join(dir, f)); } catch { /* ignore */ }
+        toTrash(dir, f);
       }
     }
     return json(res, 200, { ok: true, id: itemId, hash });
@@ -121,7 +204,7 @@ async function handleBackup(req, res, parts) {
     let n = 0;
     try {
       for (const f of fs.readdirSync(dir)) {
-        if (f.startsWith(`${itemId}__`)) { fs.unlinkSync(path.join(dir, f)); n++; }
+        if (f.startsWith(`${itemId}__`) && toTrash(dir, f)) n++;
       }
     } catch { /* ignore */ }
     return json(res, 200, { ok: true, removed: n });

@@ -535,13 +535,18 @@ try {
   await page.waitForFunction(() => document.body.innerText.includes('云备份完成'))
   const remoteMembers = cloud.get('meta_members')?.body?.members
   const backupText = await page.$eval('.page', (node) => node.innerText)
+  const allLocalItems = await readStore('items')
+  const allLocalOutfits = await readStore('outfits')
   ok(putKeys.some((key) => /^meta_members__[a-f0-9]+$/.test(key)), '云备份使用 meta_members__<hash> 上传成员元数据')
   ok(remoteMembers?.some((member) => member.id === memberB.id && member.name === '测试B'), 'meta_members 保存成员 id/name')
-  ok(backupText.includes('的衣服 5 件') && backupText.includes('穿搭 0 条'), '云备份只统计当前成员的衣物/穿搭，不计成员元数据', backupText)
+  ok(
+    backupText.includes(`全家衣服 ${allLocalItems.length} 件、穿搭 ${allLocalOutfits.length} 条`),
+    '云备份统计全家衣物/穿搭，不把成员元数据计入件数',
+    backupText,
+  )
 
   // 非默认成员（带 m_<id>_ 前缀）的云备份：服务端按 '__' 切分，前缀只能用单下划线，
   // 否则 hash 会被切错报「缺少内容 hash」。这里验证带前缀成员能备份成功且 key 格式正确。
-  putKeys.length = 0
   await page.click('.tabbar button:nth-child(1)')
   await page.waitForSelector('.member-heading h1')
   await switchMember(memberB.id, '测试B的衣柜')
@@ -550,17 +555,16 @@ try {
   await page.waitForFunction(() => document.body.innerText.includes('云备份完成'))
   const memberBBackupText = await page.$eval('.page', (node) => node.innerText)
   ok(memberBBackupText.includes('云备份完成'), '非默认成员云备份完成', memberBBackupText)
-  const memberBKeys = putKeys.filter((key) => key.startsWith(`m_${memberB.id}_`))
-  ok(memberBKeys.length > 0, '非默认成员上传带 m_<id>_ 前缀的条目', memberBKeys.slice(0, 3).join(', '))
+  const memberBEntries = [...cloud.entries()].filter(([id]) => id.startsWith(`m_${memberB.id}_`))
+  ok(memberBEntries.length > 0, '非默认成员云端存在带 m_<id>_ 前缀的条目', memberBEntries.slice(0, 3).map(([id]) => id).join(', '))
   ok(
-    memberBKeys.every((key) => {
-      const parts = key.split('__')
-      return parts.length === 2 && /^[a-f0-9]{8,64}$/.test(parts[1])
-    }),
-    '非默认成员条目 id__hash 只含一个 __ 分隔符（hash 未被前缀切错）',
-    memberBKeys.slice(0, 3).join(', '),
+    memberBEntries.every(([id, entry]) =>
+      /^[A-Za-z0-9_-]{1,64}$/.test(id) && /^[a-f0-9]{8,64}$/.test(entry.hash),
+    ),
+    '非默认成员条目 key/hash 合法且前缀没有 __ 分隔符',
+    memberBEntries.slice(0, 3).map(([id, entry]) => `${id}__${entry.hash}`).join(', '),
   )
-  ok(!putKeys.some((key) => key.startsWith(`m_${memberB.id}__`)), '非默认成员不再使用旧的 m_<id>__ 前缀')
+  ok(![...cloud.keys()].some((key) => key.startsWith(`m_${memberB.id}__`)), '非默认成员不再使用旧的 m_<id>__ 前缀')
   await page.click('.tabbar button:nth-child(1)')
   await page.waitForSelector('.member-heading h1')
   await switchMember('me', '我的衣柜')
