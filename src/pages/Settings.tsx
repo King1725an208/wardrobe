@@ -5,7 +5,7 @@ import { DEFAULT_MEMBER_ID, KEY_MASK, THEMES } from '../types'
 import type { Member } from '../types'
 import { DEFAULT_AI_PROXY } from '../ai'
 import { exportItemsJson, parseItemsJson } from '../backup'
-import { bulkPutItems, clearWardrobe, saveOutfit } from '../db'
+import { bulkPutItems, clearWardrobe, putOutfitRaw, saveOutfit } from '../db'
 import { cloudBackupFamily, cloudPeek, cloudRestore, dropHashCache, getBackupCode, setBackupCode } from '../cloud'
 import { clearCleared, ensurePersisted, markBackup, markCleared, useBackupStatus } from '../autobackup'
 import { localDate } from '../date'
@@ -116,7 +116,7 @@ export default function SettingsPage() {
           await bulkPutItems([it])
         },
         async (outfit) => {
-          await saveOutfit(outfit)
+          await putOutfitRaw(outfit)
         },
         (d, t, label) => setCloudMsg(`${label} ${d}/${t}`),
         async (remoteMembers) => {

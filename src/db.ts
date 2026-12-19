@@ -96,6 +96,10 @@ export async function saveOutfit(rec: OutfitRecord): Promise<OutfitRecord> {
   return updated
 }
 
+export async function putOutfitRaw(rec: OutfitRecord): Promise<void> {
+  await (await db()).put('outfits', rec)
+}
+
 /** 记录某天穿了哪些衣服，更新每件衣服的 wearCount / lastWornAt */
 export async function markWorn(date: string, itemIds: string[]): Promise<void> {
   const d = await db()

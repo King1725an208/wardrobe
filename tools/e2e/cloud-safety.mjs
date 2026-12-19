@@ -188,6 +188,21 @@ const readItem = (page, id) => page.evaluate(async (itemId) => {
   }
 }, id)
 
+const readOutfit = (page, id) => page.evaluate(async (outfitId) => {
+  const db = await new Promise((resolve, reject) => {
+    const request = indexedDB.open('wardrobe')
+    request.onsuccess = () => resolve(request.result)
+    request.onerror = () => reject(request.error)
+  })
+  const row = await new Promise((resolve, reject) => {
+    const request = db.transaction('outfits').objectStore('outfits').get(outfitId)
+    request.onsuccess = () => resolve(request.result ?? null)
+    request.onerror = () => reject(request.error)
+  })
+  db.close()
+  return row && { id: row.id, date: row.date, note: row.note, updatedAt: row.updatedAt }
+}, id)
+
 const readSettings = (page) => page.evaluate(async () => {
   const db = await new Promise((resolve, reject) => {
     const request = indexedDB.open('wardrobe')
@@ -453,6 +468,34 @@ try {
     const text = await restoreFromSettings(page)
     const kept = await readItem(page, 'newer-local')
     ok(text.includes('保留本机较新的 1 件') && kept?.note === '本机新内容', '恢复时保留 updatedAt 更大的本机记录', text.slice(-100))
+    await context.close()
+  }
+
+  {
+    const { context, page } = await newPage([])
+    const outfit = {
+      id: 'restored-outfit',
+      date: '2024-03-15',
+      itemIds: [],
+      note: 'cloud outfit',
+      createdAt: 1000,
+      updatedAt: 2000,
+      ownerId: 'me',
+    }
+    cloud.set('outfit_restored-outfit', { hash: 'dddddddd', body: outfit })
+    const text = await restoreFromSettings(page)
+    const restored = await readOutfit(page, outfit.id)
+    await page.click('.tabbar button:nth-child(2)')
+    await page.waitForSelector('.outfit')
+    const visibleOutfits = await page.$$eval('.outfit', (nodes) => nodes.length)
+    ok(
+      text.includes('穿搭 1 条') &&
+        restored?.updatedAt === 2000 &&
+        restored?.note === 'cloud outfit' &&
+        visibleOutfits === 1,
+      '恢复穿搭保留云端修订号且刷新后进入历史记录',
+      JSON.stringify({ restored, visibleOutfits }),
+    )
     await context.close()
   }
 
