@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { copyFile, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
@@ -11,7 +11,9 @@ const CODE = 'TEST1234'
 const root = await mkdtemp(path.join(os.tmpdir(), 'wardrobe-trash-'))
 const backupDir = path.join(root, 'backup')
 const trashDir = path.join(backupDir, CODE, 'trash')
+const serverScript = path.join(root, 'vefaas-index.cjs')
 await mkdir(trashDir, { recursive: true })
+await copyFile(path.join(ROOT, 'server/vefaas-index.js'), serverScript)
 const oldTrashName = `${Date.now() - 31 * DAY}-old__cccccccc.json`
 await writeFile(path.join(trashDir, oldTrashName), '{"old":true}')
 
@@ -23,7 +25,7 @@ await new Promise((resolve, reject) => {
 const port = portServer.address().port
 await new Promise((resolve) => portServer.close(resolve))
 
-const child = spawn(process.execPath, [path.join(ROOT, 'server/vefaas-index.js')], {
+const child = spawn(process.execPath, [serverScript], {
   env: {
     ...process.env,
     _FAAS_RUNTIME_PORT: String(port),

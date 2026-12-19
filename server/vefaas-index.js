@@ -2,11 +2,11 @@
 // 1) Agent Plan 反向代理：/api/plan/... → 方舟，Key 用环境变量 ARK_API_KEY
 // 2) 云备份：/api/backup/... → 写入挂载的 TOS 目录（函数配置 → 存储 → TOS 挂载到 /mnt/tos）
 // 3) 口令：环境变量 APP_TOKEN 设置后，所有接口都要带 Authorization: Bearer <口令>（App 设置页「口令 / API Key」）
-import http from 'node:http';
-import https from 'node:https';
-import crypto from 'node:crypto';
-import fs from 'node:fs';
-import path from 'node:path';
+const http = require('http');
+const https = require('https');
+const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
 
 const PORT = Number(process.env._FAAS_RUNTIME_PORT || 8000);
 const ARK_BASE_URL = process.env.ARK_BASE_URL || 'https://ark.cn-beijing.volces.com';

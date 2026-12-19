@@ -18,6 +18,9 @@
 云备份需在函数配置 → 存储 → 开启 TOS 挂载：桶挂到本地目录 `/mnt/tos`，读写权限（需填有 TOS 权限的 AK/SK）。
 文件按 `backup/<取件码>/items/<衣服id>__<hash>.json` 存放。接口：
 `GET /api/backup/<code>` 列表 · `PUT/GET/DELETE /api/backup/<code>/items/<id>__<hash>`。
+PUT 替换旧版本、DELETE 移除衣物时，旧文件会移入 `backup/<取件码>/trash/<时间戳>-<id>__<hash>.json`，并在 30 天后自动清理。
+`GET /api/backup/<code>/trash` 可查看回收站列表，`GET /api/backup/<code>/trash/<name>` 可读取对应文件内容。
+**更新部署提醒**：修改 `vefaas-index.js` 后，需要将更新后的完整函数代码重新粘贴到函数控制台并重新部署；仅更新本地文件不会影响线上服务。
 得到的网关地址形如 `https://xxx.apigateway-cn-beijing.volceapi.com/api/plan/v3`，
 **完整填到** App「设置 → AI 中转地址」（含 `/api/plan/v3`）；App 自动把 `/api/plan/v3` 换成 `/api/backup` 调云备份。
 
