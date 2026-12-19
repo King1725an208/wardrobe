@@ -9,8 +9,10 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const DIST = path.resolve(ROOT, 'dist')
 const CHROME = process.env.CHROME_PATH || '/usr/bin/google-chrome'
 const SHOT_DIR = process.env.SHOT_DIR
+const CARD_NOTE_SHOT = process.env.CARD_NOTE_SHOT
 const cloud = new Map()
 if (SHOT_DIR) await mkdir(SHOT_DIR, { recursive: true })
+if (CARD_NOTE_SHOT) await mkdir(path.dirname(CARD_NOTE_SHOT), { recursive: true })
 
 const TYPES = {
   '.html': 'text/html',
@@ -146,8 +148,8 @@ try {
       canvas.toBlob(resolve, 'image/png')
     })
     const specs = [
-      { id: 'detail-item', category: 'top', season: '春秋', color: '#345', note: '原始备注' },
-      { id: 'multi-a', category: 'shoes', season: '春秋', color: '#567' },
+      { id: 'detail-item', category: 'top', season: '春秋', color: '#345', note: '这是一条比较长的衣物备注，用于在手机衣柜卡片中检查文字显示和两行截断效果。请记得搭配深色外套，洗涤时使用冷水并单独晾晒，避免和浅色衣物一起清洗。' },
+      { id: 'multi-a', category: 'shoes', season: '春秋', color: '#567', note: '常穿搭配' },
       { id: 'multi-b', category: 'bag', season: '冬', color: '#789' },
       { id: 'summer-a', category: 'outerwear', season: '夏', color: '#a56' },
       { id: 'summer-b', category: 'top', season: '夏', color: '#8a5' },
@@ -202,6 +204,18 @@ try {
     db.close()
   })
   await page.reload({ waitUntil: 'networkidle0' })
+
+  const longNote = '这是一条比较长的衣物备注，用于在手机衣柜卡片中检查文字显示和两行截断效果。请记得搭配深色外套，洗涤时使用冷水并单独晾晒，避免和浅色衣物一起清洗。'
+  const longNoteCard = await page.$eval('.card[data-item-id="detail-item"] .card-note', (note) => note.innerText)
+  const shortNoteCard = await page.$eval('.card[data-item-id="multi-a"] .card-note', (note) => note.innerText)
+  ok(longNoteCard === longNote, '衣柜卡片显示完整的长备注')
+  ok(shortNoteCard === '常穿搭配', '衣柜卡片显示短备注')
+  ok(!await page.$('.card[data-item-id="multi-b"] .card-note'), '没有备注的衣物不显示备注占位')
+  if (CARD_NOTE_SHOT) {
+    await page.setViewport({ width: 390, height: 950, deviceScaleFactor: 1 })
+    await page.screenshot({ path: CARD_NOTE_SHOT })
+    await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2 })
+  }
 
   const clickText = async (text) => {
     const button = await page.waitForSelector(`xpath/.//button[contains(., "${text}")]`)
